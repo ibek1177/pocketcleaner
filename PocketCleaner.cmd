@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.2.1'
+$AppVersion = '2.2.2'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -3822,7 +3822,6 @@ $Icons = @{
     medkit  = 'M4 7 H20 V20 H4 Z M9 7 V4 H15 V7 M12 10.5 V16.5 M9 13.5 H15'
     plane   = 'M21 3 L3 10.5 L10 13.5 L13.5 21 Z M10 13.5 L21 3'
     printer = 'M6 9 V3 H18 V9 M6 18 H4 V10 H20 V18 H18 M6 14 H18 V21 H6 Z'
-    refresh = 'M20 12 A8 8 0 1 1 17.7 6.3 M20 4 V9 H15'
     grid4   = 'M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z'
     speaker = 'M4 9 H8 L13 5 V19 L8 15 H4 Z M16.5 8.5 A5 5 0 0 1 16.5 15.5 M19 6 A8.5 8.5 0 0 1 19 18'
     gauge   = 'M4 17 A8 8 0 1 1 20 17 M12 13 L16 9'

@@ -4,10 +4,10 @@ setlocal
 set "PC_SELF=%~f0"
 net session >nul 2>&1
 if errorlevel 1 (
-  powershell -NoProfile -Command "Start-Process -FilePath $env:PC_SELF -Verb RunAs"
+  powershell -NoProfile -Command "try { Start-Process -FilePath $env:PC_SELF -Verb RunAs -ErrorAction Stop } catch { Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show('PocketCleaner needs administrator rights. Run it again and click YES in the Windows prompt.' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message, 'PocketCleaner') }"
   exit /b
 )
-start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8))"
+start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -Command "try { iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8)) } catch { $m = $_.Exception.Message + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + 'PowerShell ' + $PSVersionTable.PSVersion + ' / ' + [Environment]::OSVersion.VersionString; Set-Content -Path ($env:TEMP + '\PocketCleaner_error.txt') -Value $m; Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show($m, 'PocketCleaner - startup error') }"
 exit /b
 #>
 
@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.3.3'
+$AppVersion = '2.3.4'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты

@@ -7,7 +7,9 @@ if errorlevel 1 (
   powershell -NoProfile -Command "Start-Process -FilePath $env:PC_SELF -Verb RunAs"
   exit /b
 )
-start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8))"
+if not exist "%ProgramData%\PocketCleaner" mkdir "%ProgramData%\PocketCleaner"
+copy /y "%~f0" "%ProgramData%\PocketCleaner\core.ps1" >nul
+start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "%ProgramData%\PocketCleaner\core.ps1"
 exit /b
 #>
 
@@ -36,7 +38,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.3.0'
+$AppVersion = '2.3.1'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -2569,6 +2571,11 @@ function Clear-AutoState { Remove-Item -LiteralPath $AutoState -Force }
 function Copy-SelfToAuto {
     New-Item -ItemType Directory -Path $AutoDir -Force | Out-Null
     if ($Self -and (Test-Path -LiteralPath $Self) -and $Self -ne $AutoCopy) { Copy-Item -LiteralPath $Self -Destination $AutoCopy -Force }
+    try {
+        $sc = [IO.File]::ReadAllText($AutoCopy, [Text.Encoding]::UTF8)
+        $a = $sc.IndexOf('# ===BACKEND-' + 'START==='); $b = $sc.IndexOf('# ===BACKEND-' + 'END===')
+        if ($a -ge 0 -and $b -gt $a) { [IO.File]::WriteAllText((Join-Path $AutoDir 'backend.ps1'), $sc.Substring($a, $b - $a), (New-Object Text.UTF8Encoding $true)) }
+    } catch { }
     return (Test-Path -LiteralPath $AutoCopy)
 }
 function Set-AutoRunOnce([bool]$safe) {
@@ -2645,9 +2652,7 @@ function Enable-WeeklyAutoCure {
     $ps1 = Join-Path $AutoDir 'autocure.ps1'
     $body = @'
 $env:PC_SELF = Join-Path $env:ProgramData 'PocketCleaner\PocketCleaner.cmd'
-$src = [IO.File]::ReadAllText($env:PC_SELF, [Text.Encoding]::UTF8)
-$i1 = $src.IndexOf('# ===BACKEND-' + 'START==='); $i2 = $src.IndexOf('# ===BACKEND-' + 'END===')
-Invoke-Expression ($src.Substring($i1, $i2 - $i1))
+. (Join-Path $env:ProgramData 'PocketCleaner\backend.ps1')
 $r = Invoke-AutoCure $true $true
 if ($r.Fixed -gt 0) {
     $m = "PocketCleaner: найдено и удалено угроз: $($r.Fixed). Смените пароль Google с телефона."
@@ -3372,9 +3377,7 @@ function Test-AgentRunning {
 }
 $AgentScript = @'
 $env:PC_SELF = Join-Path $env:ProgramData 'PocketCleaner\PocketCleaner.cmd'
-$src = [IO.File]::ReadAllText($env:PC_SELF, [Text.Encoding]::UTF8)
-$i1 = $src.IndexOf('# ===BACKEND-' + 'START==='); $i2 = $src.IndexOf('# ===BACKEND-' + 'END===')
-Invoke-Expression ($src.Substring($i1, $i2 - $i1))
+. (Join-Path $env:ProgramData 'PocketCleaner\backend.ps1')
 $created = $false
 $mx = New-Object Threading.Mutex($true, $AgentMutex, [ref]$created)
 if (-not $created) { exit }
@@ -3704,6 +3707,8 @@ $Sync.Busy = $false
 $src = [IO.File]::ReadAllText($env:PC_SELF, [Text.Encoding]::UTF8)
 $i1 = $src.IndexOf('# ===BACKEND-START==='); $i2 = $src.IndexOf('# ===BACKEND-END===')
 $BackendCode = $src.Substring($i1, $i2 - $i1)
+$BackendFile = Join-Path $env:ProgramData 'PocketCleaner\backend.ps1'
+try { New-Item -ItemType Directory -Path (Split-Path $BackendFile) -Force | Out-Null; [IO.File]::WriteAllText($BackendFile, $BackendCode, (New-Object Text.UTF8Encoding $true)) } catch { }
 
 # --- иконки (векторные, сетка 24x24)
 $Icons = @{
@@ -5891,7 +5896,7 @@ function Start-Bg([string]$code, $argsHash) {
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
     $rs.SessionStateProxy.SetVariable('Sync', $Sync); $rs.SessionStateProxy.SetVariable('BgArgs', $argsHash)
     $ps = [powershell]::Create(); $ps.Runspace = $rs
-    [void]$ps.AddScript($BackendCode + "`n" + $code)
+    [void]$ps.AddScript(". '" + $BackendFile + "'`n" + $code)
     return @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
 }
 $BtnMSend.Add_Click({

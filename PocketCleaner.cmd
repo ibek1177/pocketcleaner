@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.2.0'
+$AppVersion = '2.2.1'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -3385,8 +3385,8 @@ function Invoke-MasterPoll {
                 $id = Get-AnyDeskId
                 if ($id) { Send-MasterText "🔗 AnyDesk $pc запущен. ID: $id" $rid | Out-Null } elseif ($ok) { Send-MasterText "AnyDesk запущен, но ID пока не найден. Попросите коллегу продиктовать номер." $rid | Out-Null } else { Send-MasterText "AnyDesk на $pc не установлен." $rid | Out-Null }
             }
-            'cure' { $Sync.TgIn.Enqueue(@{ T = 'cure'; R = $rid }); Send-MasterText "▶ $pc: запускаю «Вылечить всё». Итог пришлю." $rid | Out-Null }
-            'check' { $Sync.TgIn.Enqueue(@{ T = 'check'; R = $rid }); Send-MasterText "▶ $pc: запускаю проверку. Итог пришлю." $rid | Out-Null }
+            'cure' { $Sync.TgIn.Enqueue(@{ T = 'cure'; R = $rid }); Send-MasterText "▶ ${pc}: запускаю «Вылечить всё». Итог пришлю." $rid | Out-Null }
+            'check' { $Sync.TgIn.Enqueue(@{ T = 'check'; R = $rid }); Send-MasterText "▶ ${pc}: запускаю проверку. Итог пришлю." $rid | Out-Null }
             'info' { Send-MasterText (Get-PcBrief) $rid | Out-Null }
             default {
                 if ($text) { $Sync.TgIn.Enqueue(@{ T = 'msg'; X = $text }); $r = Send-MasterText "✅ Показано на экране $pc" $rid; if ($r -and $r.ok) { $u.Sent = @($u.Sent) + @($r.result.message_id) } }
@@ -6010,7 +6010,7 @@ function Send-MasterLater([string]$text, $rid) { [void](Start-Bg 'Send-MasterTex
 function Report-AutoCureToMaster($r) {
     if (-not $script:CureFromMaster) { return }
     $rid = $script:CureFromMaster; $script:CureFromMaster = $null
-    if (-not $r) { Send-MasterLater "⚠ $env:COMPUTERNAME: лечение не завершилось." $rid; return }
+    if (-not $r) { Send-MasterLater "⚠ ${env:COMPUTERNAME}: лечение не завершилось." $rid; return }
     $t = "🩺 $env:COMPUTERNAME — «Вылечить всё» завершено.`nУдалено угроз: $($r.Fixed), осталось: $($r.Left)`nОстановлено процессов: $($r.Procs), запрещено уведомлений: $($r.Notif)`nОсвобождено: $(Fmt $r.Freed)`nДиск: $(@('в порядке', 'есть замечания', 'ПЛОХО')[[int]$r.DiskLevel]) $($r.DiskNames)"
     if ($r.Left -gt 0) { $t += "`nДальше — безопасный режим (компьютер перезагрузится сам)." }
     Send-MasterLater $t $rid

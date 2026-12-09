@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.3.2'
+$AppVersion = '2.3.3'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -5851,6 +5851,7 @@ function Do-Search([string]$q) {
         $g = $Groups[$PageMeta[$k][1]]
         $x = HubT $k $PageMeta[$k][0] ([Security.SecurityElement]::Escape((T $PageInfo[$k][0]))) ([Security.SecurityElement]::Escape((T (Get-Short $k)))) $g[0] $g[1]
         $x = $x -replace '^<Button x:Name="HT_\w+"', "<Button $NSX"
+        $x = $x.Replace('{StaticResource ', '{DynamicResource ')
         [void]$SearchPanel.Children.Add([Windows.Markup.XamlReader]::Parse($x))
     }
 }

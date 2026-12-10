@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.3.4'
+$AppVersion = '2.4.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -2636,9 +2636,8 @@ function Invoke-AutoCure([bool]$Silent = $false, [bool]$NoDefender = $false) {
     $dh = Get-DiskHealth
     $dk = @($dh.Disks | Where-Object { $_ })
     if ($dk.Count) { $rep.DiskLevel = ($dk | Measure-Object Level -Maximum).Maximum; $rep.DiskNames = (@($dk | Where-Object { $_.Level -eq $rep.DiskLevel } | ForEach-Object { $_.Model }) -join ', ') }
-    if ((Get-KioskGuardState) -eq 'off') { [void](Enable-KioskGuard) }
-    $rep.Guard = ((Get-KioskGuardState) -ne 'off')
-    $rep.Weekly = Enable-WeeklyAutoCure
+    $rep.Guard = $false
+    $rep.Weekly = $false
     if ($rep.Left -eq 0) { foreach ($exe in $mine) { [void](Set-BrowserBlock $exe $false) } }
     else { $rep.BrowsersBlocked = ($mine.Count -gt 0) }
     if ($rep.Left -eq 0) { Say ("ГОТОВО. Удалено угроз: {0}. Компьютер чист." -f $rep.Fixed) Green }
@@ -3440,6 +3439,17 @@ function Install-TrayAgent {
         if (-not (Test-AgentRunning)) { Start-ScheduledTask -TaskName $AgentTask }
         return $true
     } catch { return $false }
+}
+
+# Одноразовый режим: сносим резидентный агент и фоновые задачи (в т.ч. с уже установленных ПК)
+function Remove-Background {
+    foreach ($t in @($AgentTask, $AutoTask)) {
+        try { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } catch { }
+        try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+    }
+    foreach ($f in @((Join-Path $AutoDir 'agent.ps1'), $AgentCmdFile, $health)) {
+        try { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } catch { }
+    }
 }
 
 # ---------------------------------------------------------------- АВТООБНОВЛЕНИЕ
@@ -6337,7 +6347,7 @@ $timer.Start()
 Apply-Lang $startLang
 Go 'home'
 $ast = Get-AutoState
-if (-not (Test-SafeMode)) { try { [void](Install-TrayAgent) } catch { } }
+try { Remove-Background } catch { }
 if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
     Info 'Продолжаю автолечение в безопасном режиме — ничего нажимать не нужно.'
     Start-AutoCure $true
@@ -6361,6 +6371,8 @@ if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
 Say "PocketCleaner запущен. Данные и отчёты: $QRoot" DarkGray
 [void]$win.ShowDialog()
 $timer.Stop()
+try { $updTimer.Stop() } catch { }
+[Environment]::Exit(0)
 } catch {
     Log ('FATAL: ' + $_.Exception.ToString())
     Add-Type -AssemblyName System.Windows.Forms

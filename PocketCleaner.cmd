@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.5.0'
+$AppVersion = '2.6.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -4511,11 +4511,20 @@ $Xaml = @"
           <WrapPanel>
             <Button x:Name="BtnFastOn" Style="{StaticResource BtnGreen}">$(BtnC 'power' 'Включить быстрый запуск')</Button>
             <Button x:Name="BtnFastOff" Style="{StaticResource Btn2}">$(BtnC 'power' 'Выключить быстрый запуск')</Button>
-            <Button x:Name="BtnFlushDns" Style="{StaticResource Btn2}">$(BtnC 'zap' 'Очистить кэш DNS')</Button>
-            <Button x:Name="BtnNetReset" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Сбросить сеть (Winsock/DNS)')</Button>
             <Button x:Name="BtnPrintFix" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить очередь печати')</Button>
-            <Button x:Name="BtnEmptyBin" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Очистить корзину')</Button>
+            <Button x:Name="BtnExplorer" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Перезапустить проводник')</Button>
+            <Button x:Name="BtnIconCache" Style="{StaticResource Btn2}">$(BtnC 'zap' 'Пересобрать кэш значков')</Button>
+            <Button x:Name="BtnBios" Style="{StaticResource Btn2}">$(BtnC 'power' 'Перезагрузить в BIOS')</Button>
+            <Button x:Name="BtnBootMenu" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Меню загрузки (выбор диска)')</Button>
+            <Button x:Name="BtnOneDrive" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Отключить OneDrive')</Button>
           </WrapPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <TextBlock Text="Выключить ПК через" VerticalAlignment="Center" Foreground="#475569"/>
+            <TextBox x:Name="TxtShutMin" Width="64" Text="30" Margin="8,0,8,0"/>
+            <TextBlock Text="мин" VerticalAlignment="Center" Foreground="#475569"/>
+            <Button x:Name="BtnShutTimer" Style="{StaticResource Btn2}" Margin="12,0,0,0">$(BtnC 'power' 'Запустить таймер')</Button>
+            <Button x:Name="BtnShutCancel" Style="{StaticResource Btn2}" Margin="8,0,0,0">$(BtnC 'stop' 'Отменить')</Button>
+          </StackPanel>
         </StackPanel></Border>
       </StackPanel></ScrollViewer>
 
@@ -6203,16 +6212,6 @@ $BtnFastOff.Add_Click({
         Info 'Быстрый запуск выключен. Вступит в силу после перезагрузки.'
     } catch { Warn 'Не удалось выключить быстрый запуск.' }
 })
-$BtnFlushDns.Add_Click({
-    try { & ipconfig.exe /flushdns 2>&1 | Out-Null; Info 'Кэш DNS очищен.' } catch { Warn 'Не удалось очистить кэш DNS.' }
-})
-$BtnNetReset.Add_Click({
-    Run-Task 'Сбрасываю сетевые настройки...' {
-        & netsh.exe winsock reset 2>&1 | Out-Null
-        & netsh.exe int ip reset 2>&1 | Out-Null
-        & ipconfig.exe /flushdns 2>&1 | Out-Null
-    } @{} { Info 'Сеть сброшена. Перезагрузите компьютер.' }
-})
 $BtnPrintFix.Add_Click({
     Run-Task 'Чищу очередь печати...' {
         & net.exe stop spooler 2>&1 | Out-Null
@@ -6220,9 +6219,48 @@ $BtnPrintFix.Add_Click({
         & net.exe start spooler 2>&1 | Out-Null
     } @{} { Info 'Очередь печати очищена.' }
 })
-$BtnEmptyBin.Add_Click({
-    try { Clear-RecycleBin -Force -ErrorAction SilentlyContinue; Info 'Корзина очищена.' } catch { Warn 'Не удалось очистить корзину.' }
+$BtnExplorer.Add_Click({
+    try {
+        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 400
+        if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+        Info 'Проводник перезапущен.'
+    } catch { Warn 'Не удалось перезапустить проводник.' }
 })
+$BtnIconCache.Add_Click({
+    if (-not (Ask 'Пересобрать кэш значков?`nПроводник на секунду перезапустится.')) { return }
+    Run-Task 'Пересобираю кэш значков...' {
+        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+        $base = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer'
+        Remove-Item (Join-Path $base 'iconcache*') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $base 'thumbcache*') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $env:LOCALAPPDATA 'IconCache.db') -Force -ErrorAction SilentlyContinue
+    } @{} { Start-Process explorer.exe; Info 'Кэш значков пересобран.' }
+})
+$BtnBios.Add_Click({
+    if (Ask "Перезагрузить сейчас в настройки BIOS/UEFI?`nСохраните открытые файлы — компьютер перезагрузится.") { & shutdown.exe /r /fw /t 0 2>&1 | Out-Null }
+})
+$BtnBootMenu.Add_Click({
+    if (Ask "Перезагрузить в меню выбора загрузки?`nОткроется «Выбор действия» -> «Использовать устройство», там выберите флешку или диск.`nСохраните открытые файлы.") { & shutdown.exe /r /o /t 0 2>&1 | Out-Null }
+})
+$BtnOneDrive.Add_Click({
+    if (-not (Ask "Отключить OneDrive?`nВаши файлы не удаляются, выключится только синхронизация и автозапуск. Вернуть можно через «Карантин и откат».")) { return }
+    try {
+        Get-Process -Name OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-RegTracked 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run' 'OneDrive' | Out-Null
+        Set-RegTracked 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\OneDrive' 'DisableFileSyncNGSC' 1 | Out-Null
+        Info 'OneDrive отключён. Перезайдите в систему, чтобы изменения вступили в силу.'
+    } catch { Warn 'Не удалось отключить OneDrive.' }
+})
+$BtnShutTimer.Add_Click({
+    $m = 0; [void][int]::TryParse(($TxtShutMin.Text -replace '\D', ''), [ref]$m)
+    if ($m -lt 1) { Warn 'Укажите число минут (не меньше 1).'; return }
+    & shutdown.exe /a 2>&1 | Out-Null
+    & shutdown.exe /s /t ($m * 60) 2>&1 | Out-Null
+    Info ("Компьютер выключится через {0} мин. Отменить — кнопкой «Отменить»." -f $m)
+})
+$BtnShutCancel.Add_Click({ & shutdown.exe /a 2>&1 | Out-Null; Info 'Таймер выключения отменён.' })
 $BtnReport.Add_Click({ Run-Task 'Формирую отчёт...' { New-PCReport } @{} $null })
 
 $BtnBigScan.Add_Click({

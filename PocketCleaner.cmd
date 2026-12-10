@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.7.0'
+$AppVersion = '2.8.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -4506,19 +4506,12 @@ $Xaml = @"
         </StackPanel></Border>
         <WrapPanel><Button x:Name="BtnTweak" Style="{StaticResource BtnGreen}">$(BtnC 'zap' 'Применить')</Button></WrapPanel>
         <Border Style="{StaticResource Card}"><StackPanel>
-          $(H2I 'power' 'Система — быстрые действия' $cP)
-          <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,10" Text="Каждая кнопка срабатывает сразу, без «Применить». Эффект быстрого запуска — после перезагрузки."/>
+          $(H2I 'power' 'Питание и загрузка' $cP)
           <WrapPanel>
             <Button x:Name="BtnFastOn" Style="{StaticResource BtnGreen}">$(BtnC 'power' 'Включить быстрый запуск')</Button>
             <Button x:Name="BtnFastOff" Style="{StaticResource Btn2}">$(BtnC 'power' 'Выключить быстрый запуск')</Button>
-            <Button x:Name="BtnPrintFix" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить очередь печати')</Button>
-            <Button x:Name="BtnExplorer" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Перезапустить проводник')</Button>
-            <Button x:Name="BtnIconCache" Style="{StaticResource Btn2}">$(BtnC 'zap' 'Пересобрать кэш значков')</Button>
             <Button x:Name="BtnBios" Style="{StaticResource Btn2}">$(BtnC 'power' 'Перезагрузить в BIOS')</Button>
             <Button x:Name="BtnBootMenu" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Меню загрузки (выбор диска)')</Button>
-            <Button x:Name="BtnOneDrive" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Отключить OneDrive')</Button>
-            <Button x:Name="BtnDefrag" Style="{StaticResource Btn2}">$(BtnC 'chip' 'Оптимизировать диски')</Button>
-            <Button x:Name="BtnWinSxS" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить хранилище (WinSxS)')</Button>
           </WrapPanel>
           <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
             <TextBlock Text="Выключить ПК через" VerticalAlignment="Center" Foreground="#475569"/>
@@ -4527,6 +4520,45 @@ $Xaml = @"
             <Button x:Name="BtnShutTimer" Style="{StaticResource Btn2}" Margin="12,0,0,0">$(BtnC 'power' 'Запустить таймер')</Button>
             <Button x:Name="BtnShutCancel" Style="{StaticResource Btn2}" Margin="8,0,0,0">$(BtnC 'stop' 'Отменить')</Button>
           </StackPanel>
+        </StackPanel></Border>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'clean' 'Обслуживание и место' $cS)
+          <WrapPanel>
+            <Button x:Name="BtnDefrag" Style="{StaticResource Btn2}">$(BtnC 'chip' 'Оптимизировать диски')</Button>
+            <Button x:Name="BtnWinSxS" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить хранилище (WinSxS)')</Button>
+            <Button x:Name="BtnPrintFix" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить очередь печати')</Button>
+            <Button x:Name="BtnDebloat" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Удалить лишние приложения')</Button>
+          </WrapPanel>
+        </StackPanel></Border>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'folder' 'Проводник и система' $cP)
+          <WrapPanel>
+            <Button x:Name="BtnExplorer" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Перезапустить проводник')</Button>
+            <Button x:Name="BtnIconCache" Style="{StaticResource Btn2}">$(BtnC 'zap' 'Пересобрать кэш значков')</Button>
+            <Button x:Name="BtnOneDrive" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Отключить OneDrive')</Button>
+          </WrapPanel>
+        </StackPanel></Border>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'scan' 'Обновления Windows' $cR)
+          <WrapPanel>
+            <Button x:Name="BtnUninstUpd" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Удалить обновление Windows')</Button>
+            <Button x:Name="BtnNoForceUpd" Style="{StaticResource Btn2}">$(BtnC 'stop' 'Отключить принудительные обновления')</Button>
+          </WrapPanel>
+        </StackPanel></Border>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'trash' 'Программы и файлы' $cR)
+          <WrapPanel>
+            <Button x:Name="BtnUninstall" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Удалить программу начисто')</Button>
+            <Button x:Name="BtnDelLocked" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Удалить заблокированный файл')</Button>
+            <Button x:Name="BtnTakeOwn" Style="{StaticResource Btn2}">$(BtnC 'scan' 'Стать владельцем файла/папки')</Button>
+          </WrapPanel>
+        </StackPanel></Border>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'clip' 'Диагностика' $cD)
+          <WrapPanel>
+            <Button x:Name="BtnBattery" Style="{StaticResource Btn2}">$(BtnC 'chip' 'Отчёт о батарее')</Button>
+            <Button x:Name="BtnDiag" Style="{StaticResource Btn2}">$(BtnC 'clip' 'Собрать диагностику в архив')</Button>
+          </WrapPanel>
         </StackPanel></Border>
       </StackPanel></ScrollViewer>
 
@@ -6276,6 +6308,162 @@ $BtnWinSxS.Add_Click({
     Run-Task 'Очищаю хранилище компонентов (это долго)...' {
         & DISM.exe /Online /Cleanup-Image /StartComponentCleanup 2>&1 | Out-Null
     } @{} { Info 'Хранилище компонентов очищено.' }
+})
+$BtnUninstUpd.Add_Click({
+    $hf = $null
+    try { $hf = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $_.HotFixID -match 'KB\d' } | Sort-Object InstalledOn -Descending | Select-Object -First 1 } catch { }
+    if (-not $hf) { Warn 'Не удалось получить список установленных обновлений.'; return }
+    $kb = ($hf.HotFixID -replace '\D', '')
+    $dt = '—'; try { if ($hf.InstalledOn) { $dt = (Get-Date $hf.InstalledOn -Format 'dd.MM.yyyy') } } catch { }
+    if (-not (Ask ("Удалить последнее обновление Windows?`n{0} (установлено {1})`n`nДелайте это, если проблемы начались после обновления. Нужна перезагрузка." -f $hf.HotFixID, $dt))) { return }
+    Run-Task ("Удаляю обновление {0}..." -f $hf.HotFixID) {
+        & wusa.exe '/uninstall' ('/kb:' + $Sync.Args.K) '/quiet' '/norestart' 2>&1 | Out-Null
+    } @{ K = $kb } { Info 'Готово. Перезагрузите компьютер, чтобы завершить удаление.' }
+})
+$BtnBattery.Add_Click({
+    $out = Join-Path $QRoot 'battery-report.html'
+    Run-Task 'Формирую отчёт о батарее...' {
+        & powercfg.exe /batteryreport /output $Sync.Args.O 2>&1 | Out-Null
+        $Sync.Result = $(if (Test-Path $Sync.Args.O) { $Sync.Args.O } else { $null })
+    } @{ O = $out } {
+        param($r)
+        if ($r) { Start-Process $r; Info 'Отчёт о батарее сохранён в папке с отчётами и открыт.' } else { Warn 'Не удалось создать отчёт — возможно, в этом ПК нет батареи.' }
+    }
+})
+$DebloatApps = @('Microsoft.XboxApp', 'Microsoft.XboxGameOverlay', 'Microsoft.XboxGamingOverlay', 'Microsoft.XboxSpeechToTextOverlay', 'Microsoft.Xbox.TCUI', 'Microsoft.ZuneMusic', 'Microsoft.ZuneVideo', 'Microsoft.BingWeather', 'Microsoft.BingNews', 'Microsoft.GetHelp', 'Microsoft.Getstarted', 'Microsoft.Microsoft3DViewer', 'Microsoft.MixedReality.Portal', 'Microsoft.People', 'Microsoft.SkypeApp', 'Microsoft.WindowsFeedbackHub', 'Clipchamp.Clipchamp', 'Microsoft.WindowsMaps', 'Microsoft.MicrosoftSolitaireCollection')
+$BtnDebloat.Add_Click({
+    if (-not (Ask "Удалить лишние встроенные приложения?`nXbox, Skype, Карты, Погода, Новости, Clipchamp, Пасьянс и подобное.`nФото, Калькулятор, Камера, Магазин — НЕ трогаются. Вернуть можно из Microsoft Store.")) { return }
+    Run-Task 'Удаляю лишние приложения...' {
+        foreach ($n in $Sync.Args.L) {
+            try { Get-AppxPackage -Name $n -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue } catch { }
+        }
+    } @{ L = $DebloatApps } { Info 'Лишние приложения удалены.' }
+})
+$BtnNoForceUpd.Add_Click({
+    if (-not (Ask "Отключить принудительные обновления Windows?`nСистема перестанет сама скачивать, устанавливать обновления и перезагружаться. Проверять вручную останется можно. Вернуть — через «Карантин и откат».")) { return }
+    $okAny = $false
+    try { & sc.exe config wuauserv start= disabled 2>&1 | Out-Null; & net.exe stop wuauserv 2>&1 | Out-Null; $okAny = $true } catch { }
+    try {
+        $au = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+        Set-RegTracked $au 'NoAutoUpdate' 1 | Out-Null
+        Set-RegTracked $au 'AUOptions' 2 | Out-Null
+        $okAny = $true
+    } catch { }
+    if ($okAny) { Info 'Принудительные обновления отключены.' } else { Warn 'Не удалось изменить настройки обновлений.' }
+})
+$BtnUninstall.Add_Click({
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $apps = @()
+    foreach ($k in $keys) {
+        try {
+            foreach ($i in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) {
+                if ($i.DisplayName -and $i.UninstallString -and -not $i.SystemComponent) {
+                    $apps += [pscustomobject]@{ Name = [string]$i.DisplayName; Uninstall = [string]$i.UninstallString; Loc = [string]$i.InstallLocation; Key = [string]$i.PSPath }
+                }
+            }
+        } catch { }
+    }
+    $apps = @($apps | Sort-Object Name -Unique)
+    if (-not $apps.Count) { Warn 'Не удалось получить список программ.'; return }
+    Add-Type -AssemblyName System.Windows.Forms
+    $frm = New-Object System.Windows.Forms.Form
+    $frm.Text = 'Удалить программу начисто'; $frm.Width = 560; $frm.Height = 520; $frm.StartPosition = 'CenterScreen'
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Dock = 'Fill'; $lst.IntegralHeight = $false
+    foreach ($a in $apps) { [void]$lst.Items.Add($a.Name) }
+    $pnl = New-Object System.Windows.Forms.Panel; $pnl.Dock = 'Bottom'; $pnl.Height = 48
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = 'Удалить начисто'; $ok.Width = 180; $ok.Height = 34; $ok.Left = 12; $ok.Top = 7
+    $ok.Add_Click({ $frm.Tag = $lst.SelectedIndex; $frm.DialogResult = 'OK'; $frm.Close() })
+    $pnl.Controls.Add($ok)
+    $frm.Controls.Add($pnl); $frm.Controls.Add($lst)
+    if ($frm.ShowDialog() -ne 'OK') { return }
+    $idx = [int]$frm.Tag
+    if ($idx -lt 0 -or $idx -ge $apps.Count) { return }
+    $app = $apps[$idx]
+    if (-not (Ask ("Удалить «{0}» и вычистить остатки?" -f $app.Name))) { return }
+    Run-Task ("Удаляю {0}..." -f $app.Name) {
+        $a = $Sync.Args.A
+        try {
+            if ($a.Uninstall -match '(?i)msiexec' -and $a.Uninstall -match '\{[0-9A-Fa-f\-]+\}') {
+                Start-Process msiexec.exe -ArgumentList ('/x ' + $matches[0] + ' /quiet /norestart') -Wait -ErrorAction SilentlyContinue
+            } else {
+                $exe = $a.Uninstall; $ar = ''
+                if ($a.Uninstall -match '^"([^"]+)"\s*(.*)$') { $exe = $matches[1]; $ar = $matches[2] }
+                if ($ar) { Start-Process -FilePath $exe -ArgumentList $ar -Wait -ErrorAction SilentlyContinue } else { Start-Process -FilePath $exe -Wait -ErrorAction SilentlyContinue }
+            }
+        } catch { }
+        try { if ($a.Loc -and (Test-Path -LiteralPath $a.Loc) -and $a.Loc -match '(?i)\\Program Files( \(x86\))?\\[^\\]+') { Remove-Item -LiteralPath $a.Loc -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+        try { if ($a.Key) { Remove-Item -LiteralPath $a.Key -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+    } @{ A = $app } { Info 'Программа удалена, остатки вычищены.' }
+})
+$BtnDelLocked.Add_Click({
+    $path = $null
+    if (Ask "Удаляем файл?`n«Да» — выбрать файл, «Нет» — выбрать папку целиком.") {
+        Add-Type -AssemblyName System.Windows.Forms
+        $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Выберите заблокированный файл'
+        if ($d.ShowDialog() -eq 'OK') { $path = $d.FileName }
+    } else {
+        $path = Pick-Folder 'Выберите папку для удаления' $env:SystemDrive
+    }
+    if (-not $path) { return }
+    if (-not (Ask ("Удалить без возможности восстановления?`n{0}" -f $path))) { return }
+    Run-Task 'Удаляю...' {
+        $p = $Sync.Args.P
+        & takeown.exe /f $p /r /d y 2>&1 | Out-Null
+        & icacls.exe $p /grant '*S-1-1-0:(F)' /t /c 2>&1 | Out-Null
+        Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+        $Sync.Result = @{ Still = (Test-Path -LiteralPath $p); Path = $p }
+    } @{ P = $path } {
+        param($r)
+        if ($r.Still) {
+            if (Ask 'Объект занят запущенной программой и не удалился. Запланировать удаление при следующей перезагрузке?') {
+                try {
+                    $sm = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+                    $cur = @((Get-ItemProperty -Path $sm -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations) | Where-Object { $_ }
+                    Set-ItemProperty -Path $sm -Name PendingFileRenameOperations -Value (@($cur) + @(('\??\' + $r.Path), '')) -Type MultiString
+                    Info 'Удаление запланировано на следующую перезагрузку.'
+                } catch { Warn 'Не удалось запланировать удаление.' }
+            }
+        } else { Info 'Удалено.' }
+    }
+})
+$BtnTakeOwn.Add_Click({
+    $path = $null
+    if (Ask "Исправляем доступ — файл?`n«Да» — файл, «Нет» — папка.") {
+        Add-Type -AssemblyName System.Windows.Forms
+        $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Выберите файл'
+        if ($d.ShowDialog() -eq 'OK') { $path = $d.FileName }
+    } else {
+        $path = Pick-Folder 'Выберите папку' $env:SystemDrive
+    }
+    if (-not $path) { return }
+    Run-Task 'Восстанавливаю доступ...' {
+        $p = $Sync.Args.P
+        & takeown.exe /f $p /r /d y 2>&1 | Out-Null
+        & icacls.exe $p /grant ('{0}:(F)' -f $env:USERNAME) /t /c 2>&1 | Out-Null
+    } @{ P = $path } { Info 'Доступ восстановлен — вы стали владельцем.' }
+})
+$BtnDiag.Add_Click({
+    Run-Task 'Собираю диагностику (пара минут)...' {
+        $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+        $tmp = Join-Path $env:TEMP ('PC_diag_' + $stamp)
+        New-Item -ItemType Directory -Path $tmp -Force -ErrorAction SilentlyContinue | Out-Null
+        try { & systeminfo.exe 2>&1 | Out-File (Join-Path $tmp 'systeminfo.txt') } catch { }
+        try { & ipconfig.exe /all 2>&1 | Out-File (Join-Path $tmp 'ipconfig.txt') } catch { }
+        try { Get-CimInstance Win32_Process | Select-Object Name, ProcessId, CommandLine | Out-File (Join-Path $tmp 'processes.txt') } catch { }
+        try { Get-HotFix | Sort-Object InstalledOn -Descending | Out-File (Join-Path $tmp 'updates.txt') } catch { }
+        try { Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location | Out-File (Join-Path $tmp 'startup.txt') } catch { }
+        try { & powercfg.exe /batteryreport /output (Join-Path $tmp 'battery.html') 2>&1 | Out-Null } catch { }
+        $zip = Join-Path $Sync.Args.Q ('Диагностика_{0}_{1}.zip' -f $env:COMPUTERNAME, $stamp)
+        if (Test-Path $zip) { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+        try { Compress-Archive -Path (Join-Path $tmp '*') -DestinationPath $zip -Force -ErrorAction SilentlyContinue } catch { }
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        $Sync.Result = $(if (Test-Path $zip) { $zip } else { $null })
+    } @{ Q = $QRoot } {
+        param($zip)
+        if ($zip) { Start-Process explorer.exe ('/select,' + $zip); Info 'Архив диагностики готов в папке с отчётами.' } else { Warn 'Не удалось собрать архив диагностики.' }
+    }
 })
 $BtnReport.Add_Click({ Run-Task 'Формирую отчёт...' { New-PCReport } @{} $null })
 

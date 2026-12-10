@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.4.0'
+$AppVersion = '2.5.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -295,6 +295,9 @@ $script:Findings = New-Object System.Collections.ArrayList
 function Add-Finding {
     param([string]$Cat, [string]$Type, [string]$Name, [string]$Loc, [string]$Disp, [int]$Score, $Reasons, $Files, $Data)
     if ($Score -lt 2) { return }
+    # собственные файлы, папки и задачи PocketCleaner — не считать угрозой
+    $selfProbe = "$Name|$Loc|$Disp|" + $(try { [string]$Data.Path } catch { '' })
+    if ($selfProbe -match '(?i)\\PocketCleaner(_Data)?\\' -or $selfProbe -match '(?i)\bPocketCleaner_[A-Za-z0-9]+' -or $selfProbe -match '(?i)\\(backend|agent)\.ps1\b' -or $selfProbe -match '(?i)\bPocketCleaner\.(cmd|zip)\b') { return }
     [void]$script:Findings.Add([pscustomobject]@{
         Cat = $Cat; Type = $Type; Name = $Name; Loc = $Loc; Disp = $Disp; Score = $Score
         Reasons = @($Reasons | Where-Object { $_ } | Select-Object -Unique); Files = @($Files | Where-Object { $_ }); Data = $Data
@@ -4502,6 +4505,18 @@ $Xaml = @"
           <TextBlock Style="{StaticResource Hint}" Margin="0,14,0,0" Text="Всё можно вернуть: «Карантин и откат» → «Ускорение Windows»."/>
         </StackPanel></Border>
         <WrapPanel><Button x:Name="BtnTweak" Style="{StaticResource BtnGreen}">$(BtnC 'zap' 'Применить')</Button></WrapPanel>
+        <Border Style="{StaticResource Card}"><StackPanel>
+          $(H2I 'power' 'Система — быстрые действия' $cP)
+          <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,10" Text="Каждая кнопка срабатывает сразу, без «Применить». Эффект быстрого запуска — после перезагрузки."/>
+          <WrapPanel>
+            <Button x:Name="BtnFastOn" Style="{StaticResource BtnGreen}">$(BtnC 'power' 'Включить быстрый запуск')</Button>
+            <Button x:Name="BtnFastOff" Style="{StaticResource Btn2}">$(BtnC 'power' 'Выключить быстрый запуск')</Button>
+            <Button x:Name="BtnFlushDns" Style="{StaticResource Btn2}">$(BtnC 'zap' 'Очистить кэш DNS')</Button>
+            <Button x:Name="BtnNetReset" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Сбросить сеть (Winsock/DNS)')</Button>
+            <Button x:Name="BtnPrintFix" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить очередь печати')</Button>
+            <Button x:Name="BtnEmptyBin" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Очистить корзину')</Button>
+          </WrapPanel>
+        </StackPanel></Border>
       </StackPanel></ScrollViewer>
 
       <!-- ОТЧЁТ -->
@@ -4646,6 +4661,17 @@ foreach ($m in [regex]::Matches($Xaml, 'x:Name="([A-Za-z_][A-Za-z0-9_]*)"')) {
     $c = $win.FindName($n)
     if ($c) { Set-Variable -Name $n -Value $c -Scope Script }
 }
+
+# прокрутка колёсиком над таблицей результатов (иначе колесо застревает в DataGrid)
+function Add-WheelForward($inner, $scroller) {
+    if (-not $inner -or -not $scroller) { return }
+    $inner.Add_PreviewMouseWheel({
+        param($s, $e)
+        $scroller.ScrollToVerticalOffset($scroller.VerticalOffset - $e.Delta)
+        $e.Handled = $true
+    }.GetNewClosure())
+}
+Add-WheelForward $GridKiosk $P_kiosk
 
 # ---------------------------------------------------------------- помощники интерфейса
 $BrushConv = New-Object System.Windows.Media.BrushConverter
@@ -6163,6 +6189,40 @@ $BtnTweak.Add_Click({
     Run-Task 'Применяю настройки...' { Invoke-Tweaks $Sync.Args.K } @{ K = $k } { Info 'Готово. Перезагрузите компьютер, чтобы всё применилось.' }
 })
 
+$PowerKey = 'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+$BtnFastOn.Add_Click({
+    try {
+        & powercfg.exe /h on 2>&1 | Out-Null
+        Set-RegTracked $PowerKey 'HiberbootEnabled' 1 | Out-Null
+        Info 'Быстрый запуск включён. Вступит в силу после перезагрузки.'
+    } catch { Warn 'Не удалось включить быстрый запуск.' }
+})
+$BtnFastOff.Add_Click({
+    try {
+        Set-RegTracked $PowerKey 'HiberbootEnabled' 0 | Out-Null
+        Info 'Быстрый запуск выключен. Вступит в силу после перезагрузки.'
+    } catch { Warn 'Не удалось выключить быстрый запуск.' }
+})
+$BtnFlushDns.Add_Click({
+    try { & ipconfig.exe /flushdns 2>&1 | Out-Null; Info 'Кэш DNS очищен.' } catch { Warn 'Не удалось очистить кэш DNS.' }
+})
+$BtnNetReset.Add_Click({
+    Run-Task 'Сбрасываю сетевые настройки...' {
+        & netsh.exe winsock reset 2>&1 | Out-Null
+        & netsh.exe int ip reset 2>&1 | Out-Null
+        & ipconfig.exe /flushdns 2>&1 | Out-Null
+    } @{} { Info 'Сеть сброшена. Перезагрузите компьютер.' }
+})
+$BtnPrintFix.Add_Click({
+    Run-Task 'Чищу очередь печати...' {
+        & net.exe stop spooler 2>&1 | Out-Null
+        Remove-Item "$env:SystemRoot\System32\spool\PRINTERS\*" -Force -ErrorAction SilentlyContinue
+        & net.exe start spooler 2>&1 | Out-Null
+    } @{} { Info 'Очередь печати очищена.' }
+})
+$BtnEmptyBin.Add_Click({
+    try { Clear-RecycleBin -Force -ErrorAction SilentlyContinue; Info 'Корзина очищена.' } catch { Warn 'Не удалось очистить корзину.' }
+})
 $BtnReport.Add_Click({ Run-Task 'Формирую отчёт...' { New-PCReport } @{} $null })
 
 $BtnBigScan.Add_Click({

@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.6.0'
+$AppVersion = '2.7.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -4517,6 +4517,8 @@ $Xaml = @"
             <Button x:Name="BtnBios" Style="{StaticResource Btn2}">$(BtnC 'power' 'Перезагрузить в BIOS')</Button>
             <Button x:Name="BtnBootMenu" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Меню загрузки (выбор диска)')</Button>
             <Button x:Name="BtnOneDrive" Style="{StaticResource Btn2}">$(BtnC 'folder' 'Отключить OneDrive')</Button>
+            <Button x:Name="BtnDefrag" Style="{StaticResource Btn2}">$(BtnC 'chip' 'Оптимизировать диски')</Button>
+            <Button x:Name="BtnWinSxS" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить хранилище (WinSxS)')</Button>
           </WrapPanel>
           <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
             <TextBlock Text="Выключить ПК через" VerticalAlignment="Center" Foreground="#475569"/>
@@ -6261,6 +6263,20 @@ $BtnShutTimer.Add_Click({
     Info ("Компьютер выключится через {0} мин. Отменить — кнопкой «Отменить»." -f $m)
 })
 $BtnShutCancel.Add_Click({ & shutdown.exe /a 2>&1 | Out-Null; Info 'Таймер выключения отменён.' })
+$BtnDefrag.Add_Click({
+    if (-not (Ask "Оптимизировать диски?`nHDD — дефрагментация, SSD — TRIM. Может занять несколько минут.")) { return }
+    Run-Task 'Оптимизирую диски...' {
+        foreach ($v in @(Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' })) {
+            try { Optimize-Volume -DriveLetter $v.DriveLetter -ErrorAction SilentlyContinue | Out-Null } catch { }
+        }
+    } @{} { Info 'Диски оптимизированы.' }
+})
+$BtnWinSxS.Add_Click({
+    if (-not (Ask "Очистить хранилище компонентов (WinSxS)?`nУдалит старые версии обновлений и освободит место. Может занять 5–20 минут.")) { return }
+    Run-Task 'Очищаю хранилище компонентов (это долго)...' {
+        & DISM.exe /Online /Cleanup-Image /StartComponentCleanup 2>&1 | Out-Null
+    } @{} { Info 'Хранилище компонентов очищено.' }
+})
 $BtnReport.Add_Click({ Run-Task 'Формирую отчёт...' { New-PCReport } @{} $null })
 
 $BtnBigScan.Add_Click({

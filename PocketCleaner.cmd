@@ -36,7 +36,7 @@ $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
 $MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.8.0'
+$AppVersion = '2.9.0'
 $UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
 
 # ---------------------------------------------------------------- утилиты
@@ -4528,6 +4528,7 @@ $Xaml = @"
             <Button x:Name="BtnWinSxS" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить хранилище (WinSxS)')</Button>
             <Button x:Name="BtnPrintFix" Style="{StaticResource Btn2}">$(BtnC 'clean' 'Очистить очередь печати')</Button>
             <Button x:Name="BtnDebloat" Style="{StaticResource Btn2}">$(BtnC 'trash' 'Удалить лишние приложения')</Button>
+            <Button x:Name="BtnHeavySvc" Style="{StaticResource Btn2}">$(BtnC 'stop' 'Завершить тяжёлую службу')</Button>
           </WrapPanel>
         </StackPanel></Border>
         <Border Style="{StaticResource Card}"><StackPanel>
@@ -6464,6 +6465,44 @@ $BtnDiag.Add_Click({
         param($zip)
         if ($zip) { Start-Process explorer.exe ('/select,' + $zip); Info 'Архив диагностики готов в папке с отчётами.' } else { Warn 'Не удалось собрать архив диагностики.' }
     }
+})
+$SvcProtected = @('rpcss', 'rpceptmapper', 'dcomlaunch', 'plugplay', 'power', 'brokerinfrastructure', 'lsm', 'samss', 'eventlog', 'eventsystem', 'schedule', 'profsvc', 'dhcp', 'dnscache', 'nsi', 'nlasvc', 'netprofm', 'winmgmt', 'gpsvc', 'usermanager', 'coremessagingregistrar', 'systemeventsbroker', 'timebrokersvc', 'mpssvc', 'windefend', 'securityhealthservice', 'wscsvc', 'sense', 'cryptsvc', 'trustedinstaller', 'msiserver', 'lanmanserver', 'lanmanworkstation', 'themes', 'audioendpointbuilder', 'audiosrv', 'bfe', 'wlansvc', 'wcmsvc', 'tcpip', 'ndu')
+$SvcAllow = @('sysmain', 'wsearch', 'diagtrack', 'dmwappushservice', 'mapsbroker', 'retaildemo', 'fax', 'xblauthmanager', 'xblgamesave', 'xboxnetapisvc', 'xboxgipsvc')
+$BtnHeavySvc.Add_Click({
+    $busy = @()
+    try { $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -ExpandProperty Id) } catch { }
+    $cands = @()
+    try {
+        foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' -and $_.ProcessId -gt 0 })) {
+            $nm = $s.Name.ToLower()
+            if ($SvcProtected -contains $nm) { continue }
+            if ($busy -contains [int]$s.ProcessId) { continue }
+            $thirdParty = ($s.PathName -and ($s.PathName -notmatch '(?i)\\windows\\'))
+            if (-not ($thirdParty -or ($SvcAllow -contains $nm))) { continue }
+            $ram = 0
+            try { $p = Get-Process -Id $s.ProcessId -ErrorAction SilentlyContinue; if ($p) { $ram = [math]::Round($p.WorkingSet64 / 1MB) } } catch { }
+            $cands += [pscustomobject]@{ Name = [string]$s.Name; Disp = [string]$s.DisplayName; Ram = [int]$ram }
+        }
+    } catch { }
+    $cands = @($cands | Sort-Object Ram -Descending)
+    if (-not $cands.Count) { Info 'Тяжёлых необязательных служб не найдено (критические и службы открытых программ не показываются).'; return }
+    Add-Type -AssemblyName System.Windows.Forms
+    $frm = New-Object System.Windows.Forms.Form
+    $frm.Text = 'Завершить тяжёлую службу (безопасно)'; $frm.Width = 620; $frm.Height = 520; $frm.StartPosition = 'CenterScreen'
+    $lst = New-Object System.Windows.Forms.ListBox; $lst.Dock = 'Fill'; $lst.IntegralHeight = $false
+    foreach ($c in $cands) { [void]$lst.Items.Add(('{0}  —  {1} МБ  [{2}]' -f $c.Disp, $c.Ram, $c.Name)) }
+    $pnl = New-Object System.Windows.Forms.Panel; $pnl.Dock = 'Bottom'; $pnl.Height = 48
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = 'Завершить службу'; $ok.Width = 180; $ok.Height = 34; $ok.Left = 12; $ok.Top = 7
+    $ok.Add_Click({ $frm.Tag = $lst.SelectedIndex; $frm.DialogResult = 'OK'; $frm.Close() })
+    $pnl.Controls.Add($ok); $frm.Controls.Add($pnl); $frm.Controls.Add($lst)
+    if ($frm.ShowDialog() -ne 'OK') { return }
+    $idx = [int]$frm.Tag
+    if ($idx -lt 0 -or $idx -ge $cands.Count) { return }
+    $svc = $cands[$idx]
+    if (-not (Ask ("Завершить службу «{0}»?`nЭто временно — после перезагрузки она запустится снова. Критические службы и службы открытых программ в списке не показаны." -f $svc.Disp))) { return }
+    Run-Task ("Останавливаю службу {0}..." -f $svc.Disp) {
+        try { Stop-Service -Name $Sync.Args.N -Force -ErrorAction SilentlyContinue } catch { }
+    } @{ N = $svc.Name } { Info 'Служба остановлена (до следующей перезагрузки).' }
 })
 $BtnReport.Add_Click({ Run-Task 'Формирую отчёт...' { New-PCReport } @{} $null })
 

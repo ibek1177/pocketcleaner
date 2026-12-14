@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.0.0'
+$AppVersion = '3.1.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -4254,6 +4254,8 @@ $Xaml = @"
             <Button x:Name="BtnFastOff" Style="{StaticResource Btn2}">$(BtnC 'power' 'Выключить быстрый запуск')</Button>
             <Button x:Name="BtnBios" Style="{StaticResource Btn2}">$(BtnC 'power' 'Перезагрузить в BIOS')</Button>
             <Button x:Name="BtnBootMenu" Style="{StaticResource Btn2}">$(BtnC 'usb' 'Меню загрузки (выбор диска)')</Button>
+            <Button x:Name="BtnSafeModeOn" Style="{StaticResource Btn2}">$(BtnC 'power' 'Включить безопасный режим')</Button>
+            <Button x:Name="BtnSafeModeOff" Style="{StaticResource Btn2}">$(BtnC 'power' 'Выключить безопасный режим')</Button>
           </WrapPanel>
           <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
             <TextBlock Text="Выключить ПК через" VerticalAlignment="Center" Foreground="#475569"/>
@@ -5964,6 +5966,14 @@ $BtnShutTimer.Add_Click({
     Info ("Компьютер выключится через {0} мин. Отменить — кнопкой «Отменить»." -f $m)
 })
 $BtnShutCancel.Add_Click({ & shutdown.exe /a 2>&1 | Out-Null; Info 'Таймер выключения отменён.' })
+$BtnSafeModeOn.Add_Click({
+    if (-not (Ask "Перезагрузить компьютер в безопасный режим (с интернетом)?`n`nСохраните открытые документы — компьютер перезагрузится через 5 секунд.")) { return }
+    if (Set-SafeBoot $true) { & shutdown.exe /r /t 5 /c 'PocketCleaner: safe mode' } else { Warn 'Не удалось включить безопасный режим.' }
+})
+$BtnSafeModeOff.Add_Click({
+    if (-not (Ask 'Выйти из безопасного режима и перезагрузить компьютер в обычный режим?')) { return }
+    if (Set-SafeBoot $false) { & shutdown.exe /r /t 5 } else { Warn 'Не удалось выключить безопасный режим. Вручную: Win+R → msconfig → Загрузка → снимите «Безопасный режим».' }
+})
 $BtnDefrag.Add_Click({
     if (-not (Ask "Оптимизировать диски?`nHDD — дефрагментация, SSD — TRIM. Может занять несколько минут.")) { return }
     Run-Task 'Оптимизирую диски...' {

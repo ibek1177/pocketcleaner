@@ -7,7 +7,7 @@ if errorlevel 1 (
   powershell -NoProfile -Command "try { Start-Process -FilePath $env:PC_SELF -Verb RunAs -ErrorAction Stop } catch { Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show('PocketCleaner needs administrator rights. Run it again and click YES in the Windows prompt.' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message, 'PocketCleaner') }"
   exit /b
 )
-start "" powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -Command "try { iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8)) } catch { $m = $_.Exception.Message + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + 'PowerShell ' + $PSVersionTable.PSVersion + ' / ' + [Environment]::OSVersion.VersionString; Set-Content -Path ($env:TEMP + '\PocketCleaner_error.txt') -Value $m; Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show($m, 'PocketCleaner - startup error') }"
+start "" powershell -NoProfile -STA -Command "try { iex ([IO.File]::ReadAllText($env:PC_SELF,[Text.Encoding]::UTF8)) } catch { $m = $_.Exception.Message + [Environment]::NewLine + $_.InvocationInfo.PositionMessage + [Environment]::NewLine + 'PowerShell ' + $PSVersionTable.PSVersion + ' / ' + [Environment]::OSVersion.VersionString; Set-Content -Path ($env:TEMP + '\PocketCleaner_error.txt') -Value $m; Add-Type -AssemblyName PresentationFramework; [Windows.MessageBox]::Show($m, 'PocketCleaner - startup error') }"
 exit /b
 #>
 
@@ -35,9 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$MasterCfg = @{ Token = ''; Chat = '' }  # PC-MASTER-CFG
-$AppVersion = '2.9.0'
-$UpdateBase = 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main'
+$AppVersion = '3.0.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -3255,226 +3253,16 @@ function Repair-EImzo {
     return $r
 }
 
-# ---------------------------------------------------------------- СВЯЗЬ С МАСТЕРОМ (Telegram-бот)
-$UserInfoFile = Join-Path $env:ProgramData 'PocketCleaner\user.json'
-function Get-UserInfo {
-    try { $o = Get-Content -LiteralPath $UserInfoFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $o = $null }
-    if (-not $o) { $o = [pscustomobject]@{ Name = ''; Phone = ''; Place = ''; Sent = @(); Seen = @() } }
-    foreach ($p in 'Name', 'Phone', 'Place') { if (-not ($o.PSObject.Properties.Name -contains $p)) { $o | Add-Member $p '' } }
-    foreach ($p in 'Sent', 'Seen') { if (-not ($o.PSObject.Properties.Name -contains $p)) { $o | Add-Member $p @() } }
-    return $o
-}
-function Save-UserInfo($o) {
-    New-Item -ItemType Directory -Path (Split-Path $UserInfoFile) -Force | Out-Null
-    $o.Sent = @(@($o.Sent) | Select-Object -Last 30); $o.Seen = @(@($o.Seen) | Select-Object -Last 300)
-    [IO.File]::WriteAllText($UserInfoFile, ($o | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
-}
-$script:TgRoot = 'https://api.' + 'telegram' + '.org/bot'
-function Tg-Api([string]$method, $body, [string]$token = '') {
-    if (-not $token) { $token = $MasterCfg.Token }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $json = $body | ConvertTo-Json -Depth 6 -Compress
-    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-    return (Invoke-RestMethod -Uri "$script:TgRoot$token/$method" -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 40 -ErrorAction Stop)
-}
-function Tg-SendFile([string]$method, [string]$field, [string]$path, [string]$caption, $replyTo) {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Add-Type -AssemblyName System.Net.Http
-    $hc = New-Object System.Net.Http.HttpClient; $hc.Timeout = [TimeSpan]::FromSeconds(180)
-    $mp = New-Object System.Net.Http.MultipartFormDataContent
-    $mp.Add((New-Object System.Net.Http.StringContent ([string]$MasterCfg.Chat)), 'chat_id')
-    if ($caption) { $mp.Add((New-Object System.Net.Http.StringContent ($caption, [Text.Encoding]::UTF8)), 'caption') }
-    if ($replyTo) { $mp.Add((New-Object System.Net.Http.StringContent ([string]$replyTo)), 'reply_to_message_id') }
-    $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $mp.Add((New-Object System.Net.Http.StreamContent $fs), $field, [IO.Path]::GetFileName($path))
-        $resp = $hc.PostAsync("$script:TgRoot$($MasterCfg.Token)/$method", $mp).Result
-        return ($resp.Content.ReadAsStringAsync().Result | ConvertFrom-Json)
-    } finally { $fs.Close(); $hc.Dispose() }
-}
-function Send-MasterText([string]$text, $replyTo = $null) {
-    $b = @{ chat_id = [string]$MasterCfg.Chat; text = $text; disable_web_page_preview = $true }
-    if ($replyTo) { $b.reply_to_message_id = $replyTo }
-    try { return (Tg-Api ('send' + 'Message') $b) } catch { return $null }
-}
-function Save-Screenshot([string]$path) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $mi = $g.GetType().GetMethod('Copy' + 'From' + 'Screen', [Type[]]@([int], [int], [int], [int], [System.Drawing.Size])); [void]$mi.Invoke($g, @([int]$b.Left, [int]$b.Top, 0, 0, $bmp.Size))
-    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-    $g.Dispose(); $bmp.Dispose()
-    return (Test-Path -LiteralPath $path)
-}
-function Get-AnyDeskId {
-    $fs = @("$env:ProgramData\AnyDesk\system.conf") + @($Profiles | ForEach-Object { Join-Path $_ 'AppData\Roaming\AnyDesk\system.conf' })
-    foreach ($f in $fs) {
-        if (Test-Path -LiteralPath $f) { $m = Select-String -LiteralPath $f -Pattern '^ad\.anynet\.id=(\d+)'; if ($m) { return $m.Matches[0].Groups[1].Value } }
-    }
-    return ''
-}
-function Start-AnyDeskApp {
-    $c = @("${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe", "$env:ProgramFiles\AnyDesk\AnyDesk.exe")
-    foreach ($d in @("$env:PUBLIC\Desktop") + @($Profiles | ForEach-Object { Join-Path $_ 'Desktop'; Join-Path $_ 'Downloads' })) {
-        $c += @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -match '(?i)anydesk.*\.(exe|lnk)$' } | ForEach-Object { $_.FullName })
-    }
-    foreach ($x in $c) { if ($x -and (Test-Path -LiteralPath $x)) { Start-Process explorer.exe ('"{0}"' -f $x); return $true } }
-    return $false
-}
-function Get-PcBrief {
-    $os = Get-CimInstance Win32_OperatingSystem
-    $ip = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | ForEach-Object { $_.IPAddress }) -join ', '
-    $ext = ''; try { $ext = [string](Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 6) } catch { }
-    $c = Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':'))
-    $up = ''; try { $u = (Get-Date) - $os.LastBootUpTime; $up = '{0} д {1} ч' -f [int][math]::Floor($u.TotalDays), $u.Hours } catch { }
-    $ad = Get-AnyDeskId
-    $l = @("🖥 $env:COMPUTERNAME  (пользователь $env:USERNAME)", "🪟 $($os.Caption) $($os.BuildNumber)", "🌐 IP: $ip$(if ($ext) { "  внешний $ext" })")
-    if ($ad) { $l += "🔗 AnyDesk: $ad" } else { $l += '🔗 AnyDesk: не установлен' }
-    $l += ('💾 C: свободно {0} из {1}' -f (Fmt $c.Free), (Fmt ($c.Free + $c.Used)))
-    if ($up) { $l += "⏱ Работает без перезагрузки: $up" }
-    return ($l -join "`n")
-}
-function Send-MasterReport([string]$problem, [string]$shot) {
-    if (-not $MasterCfg.Token -or -not $MasterCfg.Chat) { return @{ Ok = $false; Err = 'связь с мастером не настроена' } }
-    $u = Get-UserInfo
-    if ($problem.Length -gt 1500) { $problem = $problem.Substring(0, 1500) + '…' }
-    $txt = @("🆘 Заявка от: $($u.Name)", "📞 $($u.Phone)", '', "💬 $(if ($problem.Trim()) { $problem.Trim() } else { '(без описания)' })", '', (Get-PcBrief), '', "#$($env:COMPUTERNAME -replace '[^\w]', '_')", 'Свяжитесь с коллегой по телефону выше.') -join "`n"
-    $r = Send-MasterText $txt
-    if (-not $r -or -not $r.ok) { return @{ Ok = $false; Err = 'Telegram не ответил (нет интернета или неверный токен)' } }
-    $mid = $r.result.message_id
-    $u.Sent = @($u.Sent) + @($mid); Save-UserInfo $u
-    if ($shot -and (Test-Path -LiteralPath $shot)) { $p = Tg-SendFile ('send' + 'Photo') 'photo' $shot "Экран $env:COMPUTERNAME" $mid; if ($p -and $p.ok) { $u = Get-UserInfo; $u.Sent = @($u.Sent) + @($p.result.message_id); Save-UserInfo $u } }
-    if (Test-Path -LiteralPath $LogFile) {
-        $lc = Join-Path $env:TEMP ("pc_log_{0}.txt" -f ($env:COMPUTERNAME -replace '[^\w]', '_'))
-        Copy-Item -LiteralPath $LogFile -Destination $lc -Force
-        $d = Tg-SendFile ('send' + 'Document') 'document' $lc "Журнал PocketCleaner" $mid
-        if ($d -and $d.ok) { $u = Get-UserInfo; $u.Sent = @($u.Sent) + @($d.result.message_id); Save-UserInfo $u }
-    }
-    return @{ Ok = $true; Err = '' }
-}
-function Set-MasterCfgInFile([string]$token, [string]$chat) {
-    $line = "`$MasterCfg = @{ Token = '$($token -replace "'", '')'; Chat = '$($chat -replace "'", '')' }  # PC-MASTER-CFG"
-    $rx = '(?m)^\$MasterCfg = @\{.*\}  # PC-MASTER-CFG'
-    $ok = $false
-    foreach ($f in @($Self, $AutoCopy)) {
-        if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
-        $t = [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8)
-        $n = ([regex]$rx).Replace($t, $line.Replace('$', '$$'), 1)
-        if ($n -ne $t) { [IO.File]::WriteAllText($f, $n, (New-Object Text.UTF8Encoding $false)); $ok = $true }
-    }
-    $script:MasterCfg = @{ Token = $token; Chat = $chat }
-    return $ok
-}
-
-# ---------------------------------------------------------------- ЗНАЧОК В ТРЕЕ (фоновый агент)
-$AgentTask = 'PocketCleaner_Tray'
-$AgentMutex = 'Global\PocketCleanerAgent'
-$AgentCmdFile = Join-Path $env:ProgramData 'PocketCleaner\cmd.json'
-function Test-AgentRunning {
-    $m = $null
-    try { return [Threading.Mutex]::TryOpenExisting($AgentMutex, [ref]$m) } catch { return $false } finally { if ($m) { $m.Dispose() } }
-}
-$AgentScript = @'
-$env:PC_SELF = Join-Path $env:ProgramData 'PocketCleaner\PocketCleaner.cmd'
-. (Join-Path $env:ProgramData 'PocketCleaner\backend.ps1')
-$created = $false
-$mx = New-Object Threading.Mutex($true, $AgentMutex, [ref]$created)
-if (-not $created) { exit }
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$Sync = [hashtable]::Synchronized(@{})
-$ni = New-Object System.Windows.Forms.NotifyIcon
-$ni.Icon = [System.Drawing.SystemIcons]::Shield
-$ni.Text = 'PocketCleaner — защита работает'
-$ni.Visible = $true
-function Open-Main([string]$cmd, $rid) {
-    if ($cmd) { [IO.File]::WriteAllText($AgentCmdFile, (@{ Cmd = $cmd; R = $rid } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false)) }
-    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', 'start', '""', ('"{0}"' -f $env:PC_SELF) -WindowStyle Hidden
-}
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-[void]$menu.Items.Add('Открыть PocketCleaner', $null, { Open-Main '' })
-[void]$menu.Items.Add('Вылечить всё', $null, { Open-Main 'cureask' })
-[void]$menu.Items.Add('Позвать мастера', $null, { Open-Main 'master' })
-[void]$menu.Items.Add('-')
-[void]$menu.Items.Add('Скрыть значок до перезагрузки', $null, { $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() })
-$ni.ContextMenuStrip = $menu
-$ni.Add_DoubleClick({ Open-Main '' })
-$health = Join-Path $env:ProgramData 'PocketCleaner\health.json'
-function Notify-Issue([string]$key, [string]$text) {
-    $h = @{}; try { $o = Get-Content -LiteralPath $health -Raw | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } } catch { }
-    if ($h[$key] -and ((Get-Date) - [datetime]$h[$key]).TotalHours -lt 24) { return }
-    $h[$key] = (Get-Date).ToString('o')
-    [IO.File]::WriteAllText($health, ($h | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-    $ni.ShowBalloonTip(15000, 'PocketCleaner', $text, 'Warning')
-    if ($MasterCfg.Token -and $MasterCfg.Chat) { $u = Get-UserInfo; Send-MasterText ("⚠ $env:COMPUTERNAME ($($u.Name) $($u.Phone)): $text") | Out-Null }
-}
-function Check-Health {
-    $c = Get-Volume -DriveLetter ($env:SystemDrive.TrimEnd(':'))
-    if ($c -and $c.Size -and $c.SizeRemaining / $c.Size -lt 0.07) { Notify-Issue 'disk' ("На диске C осталось {0}. Откройте PocketCleaner → «Компьютер тормозит» или «Большие файлы»." -f (Fmt $c.SizeRemaining)) }
-    $mp = Get-MpComputerStatus
-    if ($mp -and -not $mp.RealTimeProtectionEnabled -and -not @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct | Where-Object { $_.displayName -notmatch '(?i)defender' }).Count) { Notify-Issue 'defender' 'Защитник Windows выключен, другого антивируса нет. Откройте PocketCleaner → «Вылечить всё».' }
-    $dh = Get-DiskHealth
-    foreach ($d in @($dh.Disks | Where-Object { $_ -and $_.Level -ge 2 })) { Notify-Issue ('smart_' + $d.Num) ("Диск «{0}» в плохом состоянии — срочно сделайте копию данных!" -f $d.Model) }
-    if ((Get-KioskGuardState) -eq 'off') { [void](Enable-KioskGuard) }
-    [void](Invoke-SelfUpdate)
-}
-$hl = New-Object System.Windows.Forms.Timer
-$hl.Interval = 6 * 3600 * 1000
-$hl.Add_Tick({ try { Check-Health } catch { } })
-$first = New-Object System.Windows.Forms.Timer
-$first.Interval = 120000
-$first.Add_Tick({ $first.Stop(); try { Check-Health } catch { } })
-$hl.Start(); $first.Start()
-[System.Windows.Forms.Application]::Run()
-$ni.Visible = $false; $ni.Dispose()
-'@
-function Install-TrayAgent {
-    if (-not (Copy-SelfToAuto)) { return $false }
-    $ps1 = Join-Path $AutoDir 'agent.ps1'
-    [IO.File]::WriteAllText($ps1, $AgentScript, (New-Object Text.UTF8Encoding $true))
-    $usr = "$env:USERDOMAIN\$env:USERNAME"
-    try {
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ("-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"{0}`"" -f $ps1)
-        $trg = New-ScheduledTaskTrigger -AtLogOn -User $usr
-        $prn = New-ScheduledTaskPrincipal -UserId $usr -LogonType Interactive -RunLevel Highest
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-        Register-ScheduledTask -TaskName $AgentTask -Action $act -Trigger $trg -Principal $prn -Settings $set -Force -ErrorAction Stop | Out-Null
-        if (-not (Test-AgentRunning)) { Start-ScheduledTask -TaskName $AgentTask }
-        return $true
-    } catch { return $false }
-}
-
 # Одноразовый режим: сносим резидентный агент и фоновые задачи (в т.ч. с уже установленных ПК)
 function Remove-Background {
-    foreach ($t in @($AgentTask, $AutoTask)) {
+    $pd = Join-Path $env:ProgramData 'PocketCleaner'
+    foreach ($t in @('PocketCleaner_Tray', 'PocketCleaner_AutoCure')) {
         try { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } catch { }
         try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue } catch { }
     }
-    foreach ($f in @((Join-Path $AutoDir 'agent.ps1'), $AgentCmdFile, $health)) {
-        try { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } catch { }
+    foreach ($f in @((Join-Path $pd 'agent.ps1'), (Join-Path $pd 'cmd.json'), (Join-Path $pd 'health.json'))) {
+        try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } catch { }
     }
-}
-
-# ---------------------------------------------------------------- АВТООБНОВЛЕНИЕ
-function Invoke-SelfUpdate {
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $rnd = Get-Random
-        $v = ([string](Invoke-WebRequest -Uri "$UpdateBase/version.txt?r=$rnd" -UseBasicParsing -TimeoutSec 15).Content).Trim()
-        if (-not ($v -match '^\d+(\.\d+){1,3}$') -or -not ([version]$v -gt [version]$AppVersion)) { return @{ New = $false; Ver = $v } }
-        $tmp = Join-Path $env:TEMP 'PocketCleaner_update.cmd'
-        Invoke-WebRequest -Uri "$UpdateBase/PocketCleaner.cmd?r=$rnd" -OutFile $tmp -UseBasicParsing -TimeoutSec 180
-        $t = [IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)
-        if ($t.Length -lt 100000 -or $t.IndexOf('# ===BACKEND-' + 'END===') -lt 0 -or -not $t.Contains("`$AppVersion = '$v'")) { return @{ New = $false; Err = 'повреждённый файл обновления' } }
-        $rx = [regex]'(?m)^\$MasterCfg = @\{.*\}  # PC-MASTER-CFG'
-        $cur = $rx.Match([IO.File]::ReadAllText($Self, [Text.Encoding]::UTF8)).Value
-        if ($cur) { $t = $rx.Replace($t, $cur.Replace('$', '$$'), 1) }
-        foreach ($f in @($Self, $AutoCopy) | Select-Object -Unique) {
-            if ($f -and (Test-Path -LiteralPath $f)) { [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false)) }
-        }
-        Remove-Item -LiteralPath $tmp -Force
-        return @{ New = $true; Ver = $v }
-    } catch { return @{ New = $false; Err = $_.Exception.Message } }
 }
 
 # ---------------------------------------------------------------- ЧАСТЫЕ ПРОБЛЕМЫ, часть 2
@@ -3814,7 +3602,7 @@ $PageMeta = @{
     report = @('clip', 'diag'); big = @('box', 'diag'); bsod = @('alert', 'diag'); disk = @('pulse', 'diag')
     drv = @('chip', 'svc'); wifi = @('key', 'svc'); rename = @('pencil', 'svc'); remote = @('remote', 'svc'); quar = @('undo', 'svc'); help = @('help', 'svc')
     check = @('zap', 'prot'); notif = @('bell', 'prot'); dns = @('dns', 'prot')
-    g_prot = @('scan', 'prot'); g_rep = @('wrench', 'rep'); g_spd = @('zap', 'spd'); g_diag = @('pulse', 'diag'); g_svc = @('chip', 'svc'); g_fix = @('medkit', 'fix'); tg = @('plane', 'fix'); search = @('search', 'home'); master = @('chat', 'svc'); mcfg = @('key', 'home')
+    g_prot = @('scan', 'prot'); g_rep = @('wrench', 'rep'); g_spd = @('zap', 'spd'); g_diag = @('pulse', 'diag'); g_svc = @('chip', 'svc'); g_fix = @('medkit', 'fix'); tg = @('plane', 'fix'); search = @('search', 'home')
     camera = @('camera', 'fix'); kbd = @('keyboard', 'fix'); display = @('monitor', 'fix'); netshare = @('share', 'fix'); scanner = @('scanner', 'fix'); gov = @('globe', 'fix'); bt = @('bt', 'fix'); pos = @('receipt', 'fix')
     printer = @('printer', 'fix'); inet = @('wifi', 'fix'); wu = @('refresh', 'fix'); startm = @('grid4', 'fix'); sound = @('speaker', 'fix'); slow = @('gauge', 'fix'); usbfix = @('usb', 'fix'); office = @('doc', 'fix'); assoc = @('folder', 'fix'); eimzo = @('key', 'fix')
 }
@@ -4124,50 +3912,6 @@ $Xaml = @"
         <TextBlock x:Name="SearchInfo" Foreground="#64748B" FontSize="13.5" Margin="0,0,0,12" TextWrapping="Wrap"/>
         <WrapPanel x:Name="SearchPanel" Margin="0,0,-14,0"/>
       </StackPanel></ScrollViewer>
-      <!-- ПОЗВАТЬ МАСТЕРА -->
-      <ScrollViewer x:Name="P_master" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,8,0">
-        <Border Style="{StaticResource Card}"><StackPanel>
-          $(H2I 'user' 'Кто вы — чтобы мастер знал, кому перезвонить' $cV)
-          <Grid Margin="0,4,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock Text="Имя" VerticalAlignment="Center" Foreground="#334155" Margin="0,0,14,8"/>
-            <TextBox x:Name="MName" Grid.Column="1" Margin="0,0,0,8" MaxWidth="420" HorizontalAlignment="Left" Width="420"/>
-            <TextBlock Grid.Row="1" Text="Телефон" VerticalAlignment="Center" Foreground="#334155" Margin="0,0,14,8"/>
-            <TextBox x:Name="MPhone" Grid.Row="1" Grid.Column="1" Width="420" HorizontalAlignment="Left"/>
-          </Grid>
-        </StackPanel></Border>
-        <Border Style="{StaticResource Card}"><StackPanel>
-          $(H2I 'chat' 'Что случилось?' '#0891B2')
-          <TextBox x:Name="MProblem" Height="96" TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top" Padding="10,8"/>
-          <CheckBox x:Name="MShot" Style="{StaticResource Switch}" IsChecked="True" Margin="0,12,0,0" Content="Приложить скриншот экрана (окно утилиты на секунду свернётся)"/>
-          <WrapPanel Margin="0,12,0,0">
-            <Button x:Name="BtnMSend" Style="{StaticResource BtnGreen}">$(BtnC 'plane' 'Отправить мастеру')</Button>
-            <TextBlock x:Name="MStatus" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="6,0,0,10"/>
-          </WrapPanel>
-        </StackPanel></Border>
-      </StackPanel></ScrollViewer>
-      <!-- НАСТРОЙКИ МАСТЕРА (Ctrl+Shift+M) -->
-      <ScrollViewer x:Name="P_mcfg" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,8,0">
-        <Border Style="{StaticResource Card}"><StackPanel>
-          $(H2I 'key' 'Telegram-бот для заявок' $cV)
-          <TextBlock Style="{StaticResource Desc}" Text="1) В Telegram откройте @BotFather → /newbot → получите токен.  2) Напишите своему боту /start.  3) Вставьте токен сюда и нажмите «Найти мой chat ID».  4) «Проверить» → «Сохранить в файл». После сохранения раздавайте коллегам этот файл — связь будет настроена."/>
-          <Grid Margin="0,12,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock Text="Токен бота" VerticalAlignment="Center" Foreground="#334155" Margin="0,0,0,8"/>
-            <TextBox x:Name="TbToken" Grid.Column="1" Margin="0,0,0,8"/>
-            <TextBlock Grid.Row="1" Text="Ваш chat ID" VerticalAlignment="Center" Foreground="#334155"/>
-            <TextBox x:Name="TbChat" Grid.Row="1" Grid.Column="1" Width="260" HorizontalAlignment="Left"/>
-          </Grid>
-          <WrapPanel Margin="0,14,0,0">
-            <Button x:Name="BtnMcFind" Style="{StaticResource Btn}">$(BtnC 'search' 'Найти мой chat ID')</Button>
-            <Button x:Name="BtnMcTest" Style="{StaticResource Btn2}">$(BtnC 'plane' 'Проверить')</Button>
-            <Button x:Name="BtnMcSave" Style="{StaticResource BtnGreen}">$(BtnC 'check' 'Сохранить в файл')</Button>
-          </WrapPanel>
-          <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="В заявке вам придут имя, телефон, описание проблемы, скриншот экрана и данные компьютера (включая ID AnyDesk). Свяжитесь с коллегой по телефону."/>
-        </StackPanel></Border>
-      </StackPanel></ScrollViewer>
       <!-- TELEGRAM -->
       <Grid x:Name="P_tg" Visibility="Collapsed">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -4185,7 +3929,6 @@ $Xaml = @"
         $(HubT 'drv' 'chip' 'Драйверы' 'Бэкап и установка' '#06B6D4' '#0E7490')
         $(HubT 'wifi' 'key' 'Пароли Wi-Fi' 'Сохранённые сети' '#06B6D4' '#0E7490')
         $(HubT 'rename' 'pencil' 'Переименование ПК' 'Имя ПК и пользователя на латинице' '#06B6D4' '#0E7490')
-        $(HubT 'master' 'chat' 'Позвать мастера' 'Заявка в Telegram со скриншотом' '#06B6D4' '#0E7490')
         $(HubT 'remote' 'remote' 'Удалённая помощь' 'Подключиться к коллеге по интернету' '#06B6D4' '#0E7490')
       </WrapPanel></ScrollViewer>
 
@@ -4302,7 +4045,6 @@ $Xaml = @"
             $(TileB 'TScan' 'scan' 'Поиск угроз' 'Вирусы в автозапуске, реклама' '#6366F1' '#7C3AED')
             $(TileB 'TStart' 'power' 'Автозагрузка' 'Что тормозит при включении' '#10B981' '#059669')
             $(TileB 'TUsb' 'usb' 'Лечение флешки' 'Файлы стали ярлыками? Сюда' '#F59E0B' '#EA580C')
-            $(TileB 'TMaster' 'chat' 'Позвать мастера' 'Проблема? Мастер получит её в Telegram' '#06B6D4' '#0E7490')
             $(TileB 'TKiosk' 'lockscr' 'Браузер сам открывается?' 'Вирус блокирует экран — сюда' '#F43F5E' '#BE123C')
           </WrapPanel>
         </StackPanel>
@@ -4859,8 +4601,6 @@ $PageInfo = [ordered]@{
     gov     = @('Не открываются госсайты', 'my.gov.uz, soliq.uz, didox.uz пишут ошибку или не открываются. Программа исправит время, защищённое соединение, hosts, прокси и кэш браузеров.')
     bt      = @('Bluetooth, мышь, тачпад', 'Bluetooth не включается, мышь или тачпад не реагируют. Программа перезапустит устройства и службы.')
     pos     = @('Чековый принтер и сканер штрихкодов', 'Не печатает чековый принтер, касса не видит сканер штрихкодов. Программа проверит COM-порты, драйверы и очереди.')
-    master  = @('Позвать мастера', 'Опишите проблему — мастер получит её в Telegram со скриншотом и данными компьютера и свяжется с вами по телефону.')
-    mcfg    = @('Настройки мастера', 'Скрытая страница (Ctrl+Shift+M): Telegram-бот, куда приходят заявки коллег.')
     search  = @('Поиск', 'Напишите, что не работает или что нужно сделать — например «браузер», «принтер», «ворд», «пуск».')
     g_svc   = @('Обслуживание', 'Драйверы, Wi-Fi, переименование и удалённая помощь коллегам.')
     check   = @('Проверка в один клик', 'Всё сразу за несколько минут: угрозы, вирус-блокировщик, процессы, сеть, уведомления, диски и Защитник. В конце — понятный итог.')
@@ -4974,7 +4714,6 @@ function Show-Page([string]$key) {
         'rp' { Refresh-Rp }
         'start' { if (-not $GridStart.ItemsSource) { Refresh-Startup } }
         'kiosk' { Refresh-Guard }
-        'master' { Refresh-Master }
         { $_ -like 'g_*' } { Animate-Tiles ($win.FindName('Hub_' + $key.Substring(2))) }
         'home' { Refresh-Home }
     }
@@ -5523,7 +5262,7 @@ $BtnLogClear.Add_Click({ $LogBox.Document.Blocks.Clear() })
 $BtnLogFolder.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$QRoot`"" })
 
 $BtnQuick.Add_Click({ Start-AutoCure })
-$TClean.Add_Click({ Go 'clean' }); $TScan.Add_Click({ Go 'scan' }); $TStart.Add_Click({ Go 'start' }); $TUsb.Add_Click({ Go 'usb' }); $TMaster.Add_Click({ Go 'master' }); $TKiosk.Add_Click({ Go 'kiosk' })
+$TClean.Add_Click({ Go 'clean' }); $TScan.Add_Click({ Go 'scan' }); $TStart.Add_Click({ Go 'start' }); $TUsb.Add_Click({ Go 'usb' }); $TKiosk.Add_Click({ Go 'kiosk' })
 
 $BtnClean.Add_Click({
     Run-Task 'Очистка...' { Invoke-Clean $Sync.Args.CB $Sync.Args.RB } @{ CB = [bool]$ChkCloseBr.IsChecked; RB = [bool]$ChkRecycle.IsChecked } { Refresh-Home; Info 'Очистка завершена. Результат — в журнале.' }
@@ -5966,11 +5705,6 @@ $win.Add_PreviewKeyDown({
     if ($e.Key -eq 'F' -and [System.Windows.Input.Keyboard]::Modifiers -eq 'Control') { $SearchBox.Focus() | Out-Null; $e.Handled = $true }
 })
 
-function Refresh-Master {
-    $u = Get-UserInfo
-    if (-not $MName.Text) { $MName.Text = $u.Name }; if (-not $MPhone.Text) { $MPhone.Text = $u.Phone }
-    if (-not $MasterCfg.Token -or -not $MasterCfg.Chat) { $MStatus.Text = T 'Связь с мастером ещё не настроена.' } else { $MStatus.Text = '' }
-}
 function Start-Bg([string]$code, $argsHash) {
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
     $rs.SessionStateProxy.SetVariable('Sync', $Sync); $rs.SessionStateProxy.SetVariable('BgArgs', $argsHash)
@@ -5978,73 +5712,7 @@ function Start-Bg([string]$code, $argsHash) {
     [void]$ps.AddScript(". '" + $BackendFile + "'`n" + $code)
     return @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
 }
-$BtnMSend.Add_Click({
-    if (-not $MasterCfg.Token -or -not $MasterCfg.Chat) { Warn 'Связь с мастером ещё не настроена. Попросите мастера прислать настроенный файл утилиты.'; return }
-    if (-not $MName.Text.Trim() -or -not $MPhone.Text.Trim()) { Warn 'Укажите имя и телефон — чтобы мастер знал, кому перезвонить.'; return }
-    $u = Get-UserInfo; $u.Name = $MName.Text.Trim(); $u.Phone = $MPhone.Text.Trim(); Save-UserInfo $u
-    $shot = ''
-    if ($MShot.IsChecked) {
-        $shot = Join-Path $env:TEMP 'pc_report.jpg'
-        $win.WindowState = 'Minimized'
-        Start-Sleep -Milliseconds 900
-        try { [void](Save-Screenshot $shot) } catch { $shot = '' }
-        $win.WindowState = 'Normal'; $win.Activate() | Out-Null
-    }
-    Run-Task 'Отправляю мастеру...' { $Sync.Result = Send-MasterReport $Sync.Args.P $Sync.Args.S } @{ P = $MProblem.Text; S = $shot } {
-        param($r)
-        if ($r -and $r.Ok) { $MProblem.Text = ''; $MStatus.Text = T 'Отправлено. Мастер свяжется с вами.'; Info 'Отправлено! Мастер получил заявку и скоро свяжется с вами.' }
-        else { Warn ((T 'Не удалось отправить: {0}') -f (T $r.Err)) }
-    }
-})
 $TxtVer.Text = "v$AppVersion"
-$script:UpdJob = Start-Bg '$Sync.Upd = Invoke-SelfUpdate' @{}
-$updTimer = New-Object System.Windows.Threading.DispatcherTimer
-$updTimer.Interval = [TimeSpan]::FromSeconds(3)
-$updTimer.Add_Tick({
-    if (-not $script:UpdJob.H.IsCompleted) { return }
-    $updTimer.Stop()
-    try { $script:UpdJob.PS.Dispose(); $script:UpdJob.RS.Close() } catch { }
-    $u = $Sync.Upd
-    if ($u -and $u.New) {
-        if (-not $Sync.Busy -and $script:CurPage -eq 'home') {
-            Info ((T 'Найдена новая версия {0} — перезапускаю утилиту...') -f $u.Ver)
-            Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', 'timeout', '/t', '2', '>nul', '&', 'start', '""', ('"{0}"' -f $Self) -WindowStyle Hidden
-            $win.Close()
-        } else { Info ((T 'Утилита обновлена до версии {0}. Новая версия откроется при следующем запуске.') -f $u.Ver) }
-    }
-})
-$updTimer.Start()
-# ---------------- скрытые настройки мастера
-$win.Add_PreviewKeyDown({
-    param($s, $e)
-    if ($e.Key -eq 'M' -and [System.Windows.Input.Keyboard]::Modifiers -eq ([System.Windows.Input.ModifierKeys]::Control -bor [System.Windows.Input.ModifierKeys]::Shift)) {
-        $TbToken.Text = $MasterCfg.Token; $TbChat.Text = $MasterCfg.Chat
-        Show-Page 'mcfg'; $e.Handled = $true
-    }
-})
-$BtnMcFind.Add_Click({
-    $tok = $TbToken.Text.Trim()
-    if (-not $tok) { Warn 'Вставьте токен бота.'; return }
-    try {
-        $r = Tg-Api ('get' + 'Updates') @{ timeout = 0; limit = 100 } $tok
-        $m = @($r.result | Where-Object { $_.message -and $_.message.chat.type -eq 'private' } | ForEach-Object { $_.message }) | Select-Object -Last 1
-        if ($m) { $TbChat.Text = [string]$m.chat.id; Info ("Нашёл: {0} {1} (ID {2})." -f $m.chat.first_name, $m.chat.last_name, $m.chat.id) }
-        else { Warn 'Сообщений нет. Напишите своему боту /start в Telegram и нажмите ещё раз.' }
-    } catch { Warn ('Ошибка: ' + $_.Exception.Message) }
-})
-$BtnMcTest.Add_Click({
-    $tok = $TbToken.Text.Trim(); $ch = $TbChat.Text.Trim()
-    try { $r = Tg-Api ('send' + 'Message') @{ chat_id = $ch; text = "✅ PocketCleaner на связи ($env:COMPUTERNAME). Заявки коллег будут приходить сюда." } $tok; if ($r.ok) { Info 'Сообщение отправлено — проверьте Telegram.' } }
-    catch { Warn ('Не отправилось: ' + $_.Exception.Message) }
-})
-$BtnMcSave.Add_Click({
-    $tok = $TbToken.Text.Trim(); $ch = $TbChat.Text.Trim()
-    if (-not $tok -or -not $ch) { Warn 'Нужны и токен, и chat ID.'; return }
-    if (Set-MasterCfgInFile $tok $ch) {
-        $script:BackendCode = [regex]::new('(?m)^\$MasterCfg = @\{.*\}  # PC-MASTER-CFG').Replace($BackendCode, ("`$MasterCfg = @{{ Token = '{0}'; Chat = '{1}' }}  # PC-MASTER-CFG" -f $tok, $ch).Replace('$', '$$'), 1)
-        Info 'Сохранено в файл. Раздавайте коллегам этот файл — связь с вами уже настроена.'
-    } else { Warn 'Не удалось записать в файл (он только для чтения?).' }
-})
 $BtnTgFix.Add_Click({
     $TgList.Children.Clear()
     Run-Task 'Чиню Telegram — 1–3 минуты...' { $Sync.Result = Repair-Telegram } @{} {
@@ -6616,7 +6284,7 @@ $script:LogState = 1
 if ($cfgS -and $null -ne $cfgS.Log) { $script:LogState = [int]$cfgS.Log }
 
 $script:I18nTargets = New-Object System.Collections.ArrayList
-$DynNames = @('MStatus', 'FixList', 'FixCardTitle', 'FixCardDesc', 'SearchPanel', 'SearchInfo', 'SearchHint', 'TgList', 'CheckList', 'DiskList', 'CrumbText', 'GuardStatus', 'TxtTitle', 'TxtDesc', 'HeroPc', 'HeroOs', 'StDiskT', 'StDisk', 'StDiskSub', 'StRam', 'StRamSub', 'StDef', 'StDefSub', 'WarnText', 'RenInfo', 'HelpText', 'TxtStatus', 'ToastText', 'BsodList')
+$DynNames = @('FixList', 'FixCardTitle', 'FixCardDesc', 'SearchPanel', 'SearchInfo', 'SearchHint', 'TgList', 'CheckList', 'DiskList', 'CrumbText', 'GuardStatus', 'TxtTitle', 'TxtDesc', 'HeroPc', 'HeroOs', 'StDiskT', 'StDisk', 'StDiskSub', 'StRam', 'StRamSub', 'StDef', 'StDefSub', 'WarnText', 'RenInfo', 'HelpText', 'TxtStatus', 'ToastText', 'BsodList')
 function Collect-I18n($root) {
     $q = New-Object System.Collections.Queue; $q.Enqueue($root)
     while ($q.Count) {
@@ -6697,13 +6365,6 @@ if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
     Go 'check'
     if ([int]$ast.Left -eq 0) { Info ("Автолечение завершено. Удалено угроз: {0}. Компьютер чист — смените пароль Google с телефона." -f $ast.Fixed) }
     else { Warn ("Автолечение завершено, но осталось угроз: {0}. Нажмите «Вылечить всё» ещё раз или проверьте компьютер KVRT." -f $ast.Left) }
-} elseif (Test-Path -LiteralPath $AgentCmdFile) {
-    $ac = $null; try { $ac = Get-Content -LiteralPath $AgentCmdFile -Raw | ConvertFrom-Json } catch { }
-    Remove-Item -LiteralPath $AgentCmdFile -Force
-    switch ([string]$ac.Cmd) {
-        'cureask' { Start-AutoCure }
-        'master' { Go 'master' }
-    }
 } elseif (Test-SafeMode) {
     Go 'kiosk'
     Warn 'Компьютер в безопасном режиме. Нажмите зелёную кнопку «Вылечить», дождитесь конца, затем нажмите «Выйти из безопасного режима».'
@@ -6712,7 +6373,6 @@ if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
 Say "PocketCleaner запущен. Данные и отчёты: $QRoot" DarkGray
 [void]$win.ShowDialog()
 $timer.Stop()
-try { $updTimer.Stop() } catch { }
 [Environment]::Exit(0)
 } catch {
     Log ('FATAL: ' + $_.Exception.ToString())

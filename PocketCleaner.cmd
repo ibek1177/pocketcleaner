@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.1.0'
+$AppVersion = '3.2.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -2313,7 +2313,8 @@ function Get-DiskHealth {
     $since = (Get-Date).AddDays(-30)
     $ev = @{}; $fs = 0
     foreach ($pv in 'disk', 'Ntfs', 'stornvme', 'storahci', 'iaStorA', 'iaStorAC', 'iaStorAVC') {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $pv; StartTime = $since } -MaxEvents 2000)) {
+        $evsP = @(); try { $evsP = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $pv; StartTime = $since } -MaxEvents 2000 -ErrorAction Stop) } catch { $evsP = @() }
+        foreach ($e in $evsP) {
             if ($e.Level -gt 3) { continue }
             if ($pv -eq 'Ntfs') { if ($e.Id -eq 55 -or $e.Id -eq 98) { $fs++ }; continue }
             $num = -1; if ($e.Message -match 'Harddisk(\d+)') { $num = [int]$matches[1] }
@@ -2321,10 +2322,11 @@ function Get-DiskHealth {
             if ($pv -eq 'disk' -and $e.Id -eq 7) { $ev[$num].Bad++ } else { $ev[$num].Warn++ }
         }
     }
-    $pred = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus | Where-Object { $_.PredictFailure })
+    $pred = @(); try { $pred = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction Stop | Where-Object { $_.PredictFailure }) } catch { $pred = @() }
     $list = New-Object System.Collections.ArrayList
-    foreach ($pd in @(Get-PhysicalDisk | Sort-Object { [int]$_.DeviceId })) {
-        $rc = $pd | Get-StorageReliabilityCounter
+    $disks = @(); try { $disks = @(Get-PhysicalDisk -ErrorAction Stop | Sort-Object { [int]$_.DeviceId }) } catch { $disks = @() }
+    foreach ($pd in $disks) {
+        $rc = $null; try { $rc = $pd | Get-StorageReliabilityCounter -ErrorAction Stop } catch { $rc = $null }
         $num = [int]$pd.DeviceId
         $model = ([string]$pd.FriendlyName).Trim()
         $type = [string]$pd.MediaType
@@ -2334,13 +2336,14 @@ function Get-DiskHealth {
         $rerr = [long]$rc.ReadErrorsUncorrected + [long]$rc.WriteErrorsUncorrected
         $pf = $false; $tok = ($model -split '\s+')[0]
         foreach ($w in $pred) { if ($tok -and $w.InstanceName -match [regex]::Escape($tok)) { $pf = $true } }
-        if ($pred.Count -and @(Get-PhysicalDisk).Count -eq 1) { $pf = $true }
+        if ($pred.Count -and $disks.Count -eq 1) { $pf = $true }
         $evBad = 0; $evWarn = 0; if ($ev.ContainsKey($num)) { $evBad = $ev[$num].Bad; $evWarn = $ev[$num].Warn }
         $vols = @(); $low = $false
-        foreach ($p in @(Get-Partition -DiskNumber $num)) {
+        $parts = @(); try { $parts = @(Get-Partition -DiskNumber $num -ErrorAction Stop) } catch { $parts = @() }
+        foreach ($p in $parts) {
             $dl = "$($p.DriveLetter)"
             if ($dl -notmatch '^[A-Za-z]$') { continue }
-            $v = Get-Volume -DriveLetter $dl
+            $v = $null; try { $v = Get-Volume -DriveLetter $dl -ErrorAction Stop } catch { $v = $null }
             if ($v -and $v.Size) {
                 $pct = [math]::Round($v.SizeRemaining / $v.Size * 100)
                 $vols += ("{0}: свободно {1} ({2}%)" -f $dl, (Fmt $v.SizeRemaining), $pct)

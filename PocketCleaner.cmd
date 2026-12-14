@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.2.0'
+$AppVersion = '3.3.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -2522,6 +2522,22 @@ function Set-BrowserBlock([string]$exe, [bool]$on) {
         return $true
     } catch { return $false }
 }
+$CureBlockState = Join-Path $env:ProgramData 'PocketCleaner\cure-block.json'
+function Unblock-AllBrowsers {
+    $st = Get-BrowserBlocks; $n = 0
+    foreach ($exe in $BlockList.Keys) { if ($st[$exe]) { if (Set-BrowserBlock $exe $false) { $n++ } } }
+    try { Remove-Item -LiteralPath $CureBlockState -Force -ErrorAction SilentlyContinue } catch { }
+    return $n
+}
+function Restore-CrashedBrowserBlock {
+    # если прошлое лечение браузера оборвалось (краш) до разблокировки — вернуть браузеры
+    try {
+        if (-not (Test-Path -LiteralPath $CureBlockState)) { return }
+        $exes = @(); try { $exes = @(Get-Content -LiteralPath $CureBlockState -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { }
+        foreach ($exe in $exes) { if ($exe) { [void](Set-BrowserBlock ([string]$exe) $false) } }
+        Remove-Item -LiteralPath $CureBlockState -Force -ErrorAction SilentlyContinue
+    } catch { }
+}
 
 function Invoke-BrowserCure {
     Head 'ЛЕЧЕНИЕ БРАУЗЕРА — АВТОМАТИЧЕСКИ'
@@ -2530,30 +2546,38 @@ function Invoke-BrowserCure {
     $before = Get-BrowserBlocks
     $mine = @()
     foreach ($exe in @($BlockList.Keys)) { if (-not $before[$exe]) { if (Set-BrowserBlock $exe $true) { $mine += $exe } } }
+    try { New-Item -ItemType Directory -Path (Split-Path $CureBlockState) -Force -ErrorAction SilentlyContinue | Out-Null; [IO.File]::WriteAllText($CureBlockState, ((@($mine)) | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) } catch { }
     foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match $BrowserProcRx })) { Stop-Process -Id $p.ProcessId -Force }
     Start-Sleep -Seconds 1
-    Say 'Шаг 2 из 5. Ищу вирус...' Cyan
-    $items = @(Find-KioskThreat | Where-Object { $_ -and $_.Score -ge 4 })
-    $res.Found = $items.Count
-    Say 'Шаг 3 из 5. Удаляю найденное (всё сохраняется в карантин)...' Cyan
-    if ($items.Count) { Invoke-FixFindings $items; $res.Fixed = $items.Count } else { Say 'Удалять нечего.' Green }
-    Say 'Шаг 4 из 5. Проверяю ещё раз...' Cyan
-    $left = @(Find-KioskThreat | Where-Object { $_ -and $_.Score -ge 4 })
-    if ($left.Count) {
-        Invoke-FixFindings $left; $res.Fixed += $left.Count
+    try {
+        Say 'Шаг 2 из 5. Ищу вирус...' Cyan
+        $items = @(Find-KioskThreat | Where-Object { $_ -and $_.Score -ge 4 })
+        $res.Found = $items.Count
+        Say 'Шаг 3 из 5. Удаляю найденное (всё сохраняется в карантин)...' Cyan
+        if ($items.Count) { Invoke-FixFindings $items; $res.Fixed = $items.Count } else { Say 'Удалять нечего.' Green }
+        Say 'Шаг 4 из 5. Проверяю ещё раз...' Cyan
         $left = @(Find-KioskThreat | Where-Object { $_ -and $_.Score -ge 4 })
-    }
-    $res.Left = $left.Count
-    Say 'Шаг 5 из 5. Включаю защиту и возвращаю браузеры...' Cyan
-    if ((Get-KioskGuardState) -eq 'off') { [void](Enable-KioskGuard) }
-    if ($res.Left -eq 0) {
+        if ($left.Count) {
+            Invoke-FixFindings $left; $res.Fixed += $left.Count
+            $left = @(Find-KioskThreat | Where-Object { $_ -and $_.Score -ge 4 })
+        }
+        $res.Left = $left.Count
+        Say 'Шаг 5 из 5. Включаю защиту и возвращаю браузеры...' Cyan
+        if ((Get-KioskGuardState) -eq 'off') { [void](Enable-KioskGuard) }
+        if ($res.Left -eq 0) {
+            foreach ($exe in $mine) { [void](Set-BrowserBlock $exe $false) }
+            $res.Restored = $true
+            Say 'Браузеры снова работают.' Green
+            Say 'ОБЯЗАТЕЛЬНО: с телефона смените пароль Google и проверьте в аккаунте «Устройства».' Yellow
+        } else {
+            Say ("Вирус удалён не полностью (осталось: {0}). Браузеры оставлены заблокированными." -f $res.Left) Red
+            Say 'Нажмите «Безопасный режим», после перезагрузки снова запустите PocketCleaner и нажмите «Вылечить».' Yellow
+        }
+    } catch {
         foreach ($exe in $mine) { [void](Set-BrowserBlock $exe $false) }
-        $res.Restored = $true
-        Say 'Браузеры снова работают.' Green
-        Say 'ОБЯЗАТЕЛЬНО: с телефона смените пароль Google и проверьте в аккаунте «Устройства».' Yellow
-    } else {
-        Say ("Вирус удалён не полностью (осталось: {0}). Браузеры оставлены заблокированными." -f $res.Left) Red
-        Say 'Нажмите «Безопасный режим», после перезагрузки снова запустите PocketCleaner и нажмите «Вылечить».' Yellow
+        Say ('Лечение прервано ошибкой — браузеры возвращены, чтобы вы не остались без них. ' + $_.Exception.Message) Red
+    } finally {
+        try { Remove-Item -LiteralPath $CureBlockState -Force -ErrorAction SilentlyContinue } catch { }
     }
     return $res
 }
@@ -4099,6 +4123,7 @@ $Xaml = @"
         </DockPanel></Border>
         <WrapPanel>
           <Button x:Name="BtnKioskScan" Style="{StaticResource BtnRed}">$(BtnC 'search' 'Найти и удалить вирус')</Button>
+          <Button x:Name="BtnUnblockBrowsers" Style="{StaticResource BtnGreen}">$(BtnC 'zap' 'Разблокировать браузеры')</Button>
           <Button x:Name="BtnGuardOn" Style="{StaticResource BtnGreen}">$(BtnC 'scan' 'Включить защиту')</Button>
           <Button x:Name="BtnGuardOff" Style="{StaticResource Btn2}">$(BtnC 'stop' 'Выключить защиту')</Button>
           <Button x:Name="BtnGuardLog" Style="{StaticResource Btn2}">$(BtnC 'clip' 'Журнал защиты')</Button>
@@ -5819,6 +5844,12 @@ $BtnSafeOff.Add_Click({
     if (-not (Ask 'Выйти из безопасного режима и перезагрузить компьютер в обычный режим?')) { return }
     if (Set-SafeBoot $false) { & shutdown.exe /r /t 5 } else { Warn 'Не удалось выключить безопасный режим. Вручную: Win+R → msconfig → Загрузка → снимите «Безопасный режим».' }
 })
+$BtnUnblockBrowsers.Add_Click({
+    Run-Task 'Разблокирую браузеры...' { $Sync.Result = Unblock-AllBrowsers } @{} {
+        param($n)
+        if ($n -gt 0) { Info ("Разблокировано браузеров: {0}. Chrome и Edge снова открываются." -f $n) } else { Info 'Заблокированных браузеров не найдено — всё уже в порядке.' }
+    }
+})
 $BtnGuardOn.Add_Click({ if (Enable-KioskGuard) { Info 'Защита включена. Если браузер снова откроется в режиме киоска, он будет закрыт за 2 секунды.' }; Refresh-Guard })
 $BtnGuardOff.Add_Click({ if (Ask 'Выключить защиту от вируса-блокировщика?') { Disable-KioskGuard; Refresh-Guard } })
 $BtnGuardLog.Add_Click({ if (Test-Path -LiteralPath $GuardLog) { Start-Process notepad.exe -ArgumentList "`"$GuardLog`"" } else { Warn 'Журнал защиты пока пуст: защита ещё ни разу не срабатывала.' } })
@@ -6370,6 +6401,7 @@ Apply-Lang $startLang
 Go 'home'
 $ast = Get-AutoState
 try { Remove-Background } catch { }
+try { Restore-CrashedBrowserBlock } catch { }
 if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
     Info 'Продолжаю автолечение в безопасном режиме — ничего нажимать не нужно.'
     Start-AutoCure $true

@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.3.0'
+$AppVersion = '3.4.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -286,6 +286,16 @@ function Analyze-Command([string]$cmd) {
         }
     }
     if ($payload -and $exe -match $LolBins) { $res.Score += 2; [void]$res.Reasons.Add('системная утилита запускает неподписанный файл из пользовательской папки') }
+    # автозапуск, который сам открывает браузер с навязанными вкладками (рекламный угонщик)
+    $brwExe = '(?i)\\(chrome|msedge|brave|browser|opera|vivaldi|firefox|iexplore)\.exe$'
+    $brwWrapped = ($exe -match $LolBins) -and ($x -match '(?i)\b(chrome|msedge|brave|opera|vivaldi|firefox|iexplore)(\.exe)?\b')
+    if (($exe -match $brwExe) -or $brwWrapped) {
+        $urls = @([regex]::Matches($x, '(?i)https?://[^\s"'']+') | Where-Object { $_.Value -notmatch '(?i)(microsoft|google|mozilla|office|live|windows|bing|msn|yandex)\.(com|ru|net)' })
+        if ($urls.Count -ge 1) {
+            $res.Score += 4
+            [void]$res.Reasons.Add(("автозапуск сам открывает браузер с навязанными вкладками ({0}) — рекламный угонщик" -f $urls.Count))
+        }
+    }
     return $res
 }
 

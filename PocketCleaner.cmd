@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.4.0'
+$AppVersion = '3.5.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -3510,6 +3510,15 @@ function Repair-PosDevices {
     $r.Head = 'Касса проверена'; $r.Sub = 'Открылся Блокнот — отсканируйте любой штрихкод: должны появиться цифры. Если касса не видит сканер — в её настройках выберите правильный COM-порт.'
     return $r
 }
+function Get-LatestVersion {
+    # читаем только текст версии с GitHub (не код) — для уведомления об обновлении
+    try {
+        $r = Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ibek1177/pocketcleaner/main/version.txt' -UseBasicParsing -TimeoutSec 8
+        $v = ([string]$r.Content).Trim()
+        if ($v -match '^\d+\.\d+\.\d+$') { return $v }
+    } catch { }
+    return $null
+}
 # ===BACKEND-END===
 
 # =====================================================================
@@ -3976,6 +3985,8 @@ $Xaml = @"
           <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
             <Button x:Name="BtnAutoCure" Style="{StaticResource BtnGreen}" HorizontalAlignment="Stretch">$(BtnC 'zap' 'Вылечить всё автоматически')</Button>
             <Button x:Name="BtnCheck" Style="{StaticResource Btn2}" HorizontalAlignment="Stretch">$(BtnC 'search' 'Только проверить')</Button>
+            <Button x:Name="BtnProphy" Style="{StaticResource Btn2}" HorizontalAlignment="Stretch" Margin="0,8,0,0">$(BtnC 'zap' 'Профилактика')</Button>
+            <Button x:Name="BtnUpdate" Style="{StaticResource Btn2}" HorizontalAlignment="Stretch" Margin="0,8,0,0">$(BtnC 'refresh' 'Проверить обновления')</Button>
           </StackPanel>
           <StackPanel>
             <TextBlock Style="{StaticResource Desc}" Text="«Вылечить всё» — программа сама найдёт и удалит угрозы, повторит, пока не станет чисто, при необходимости сама перезагрузится в безопасный режим и обратно, включит защиту и еженедельную фоновую проверку. «Только проверить» — ничего не удаляет, только показывает итог."/>
@@ -5503,6 +5514,37 @@ function Start-OneClick {
     }
 }
 $BtnCheck.Add_Click({ Start-OneClick })
+$UpdateZip = 'https://github.com/ibek1177/pocketcleaner/raw/main/PocketCleaner.zip'
+$BtnProphy.Add_Click({
+    if (-not (Ask "Запустить профилактику?`nСоздам точку восстановления, почищу мусор, проверю угрозы и диски. Ничего не удаляю без спроса.")) { return }
+    Run-Task 'Профилактика — пара минут...' {
+        Head 'ПРОФИЛАКТИКА'
+        Say 'Шаг 1 из 4. Создаю точку восстановления...' Cyan
+        New-RestorePointNow 'PocketCleaner — профилактика'
+        Say 'Шаг 2 из 4. Чищу мусор...' Cyan
+        $f0 = Get-FreeC; Invoke-Clean $false $false; $freed = [math]::Max(0, (Get-FreeC) - $f0)
+        Say ('  освобождено: ' + (Fmt $freed)) Green
+        Say 'Шаг 3 из 4. Ищу угрозы...' Cyan
+        $th = @(Invoke-Scan)
+        Say 'Шаг 4 из 4. Проверяю диски...' Cyan
+        [void](Get-DiskHealth)
+        $Sync.Result = $th.Count
+    } @{} {
+        param($n)
+        if ($n -gt 0) { Warn ("Профилактика готова. Найдено угроз: {0} — откройте «Поиск угроз» и нажмите «Обезвредить»." -f $n) }
+        else { Info 'Профилактика готова: точка восстановления создана, мусор очищен, угроз не найдено.' }
+    }
+})
+$BtnUpdate.Add_Click({
+    Run-Task 'Проверяю обновления...' { $Sync.Result = Get-LatestVersion } @{} {
+        param($latest)
+        if (-not $latest) { Warn 'Не удалось проверить обновления — нет интернета или GitHub недоступен.'; return }
+        $newer = $false; try { $newer = ([version]$latest -gt [version]$AppVersion) } catch { }
+        if ($newer) {
+            if (Ask ("Доступна новая версия {0} (у вас {1}).`nОткрыть страницу загрузки в браузере? Скачается архив — распакуйте и запустите новый PocketCleaner." -f $latest, $AppVersion)) { Start-Process $UpdateZip }
+        } else { Info ("У вас последняя версия ({0})." -f $AppVersion) }
+    }
+})
 function Fill-AutoReport($r) {
     $script:LastCheck = $null
     $CheckList.Children.Clear()
@@ -6426,8 +6468,24 @@ if ($ast -and $ast.Stage -eq 'safe' -and (Test-SafeMode)) {
 }
 
 Say "PocketCleaner запущен. Данные и отчёты: $QRoot" DarkGray
+$script:chkJob = $null
+$chkTimer = New-Object System.Windows.Threading.DispatcherTimer
+$chkTimer.Interval = [TimeSpan]::FromSeconds(4)
+$chkTimer.Add_Tick({
+    if (-not $script:chkJob) { $script:chkJob = Start-Bg '$Sync.Latest = Get-LatestVersion' @{}; return }
+    if (-not $script:chkJob.H.IsCompleted) { return }
+    $chkTimer.Stop()
+    try { $script:chkJob.PS.Dispose(); $script:chkJob.RS.Close() } catch { }
+    $lv = $Sync.Latest
+    if ($lv) {
+        $nw = $false; try { $nw = ([version]$lv -gt [version]$AppVersion) } catch { }
+        if ($nw) { Say ("Доступна новая версия " + $lv + " (у вас " + $AppVersion + "). «Проверка в один клик» -> «Проверить обновления», чтобы скачать.") Yellow }
+    }
+})
+$chkTimer.Start()
 [void]$win.ShowDialog()
 $timer.Stop()
+try { $chkTimer.Stop() } catch { }
 [Environment]::Exit(0)
 } catch {
     Log ('FATAL: ' + $_.Exception.ToString())

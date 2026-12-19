@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.8.0'
+$AppVersion = '3.9.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -4174,7 +4174,7 @@ $Xaml = @"
       <!-- УГРОЗЫ -->
       <Grid x:Name="P_scan" Visibility="Collapsed">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <DockPanel><Button x:Name="BtnScan" Style="{StaticResource Btn}">$(BtnC 'search' 'Начать поиск')</Button><TextBlock Style="{StaticResource Hint}" Text="Красные — угрозы (отмечены сразу). Оранжевые — подозрительные, проверьте сами: это может быть ваша программа."/></DockPanel>
+        <DockPanel><Button x:Name="BtnScan" Style="{StaticResource Btn}">$(BtnC 'search' 'Начать поиск')</Button><Button x:Name="BtnPUP" Style="{StaticResource Btn2}" Margin="8,0,0,0">$(BtnC 'clip' 'Нежелательные программы')</Button><TextBlock Style="{StaticResource Hint}" Text="Красные — угрозы (отмечены сразу). Оранжевые — подозрительные, проверьте сами: это может быть ваша программа."/></DockPanel>
         <Border Grid.Row="1" Style="{StaticResource GridBox}"><DataGrid x:Name="GridScan" Style="{StaticResource DG}"><DataGrid.Columns>
           $(ChkCol) $(PillCol 'УРОВЕНЬ' 'A' '135') $(TxtCol 'ГДЕ' 'B' '220') $(TxtCol 'ЧТО ЗАПУСКАЕТСЯ' 'C' '*') $(TxtCol 'ПОЧЕМУ ПОДОЗРИТЕЛЬНО' 'D' '250')
         </DataGrid.Columns></DataGrid></Border>
@@ -6019,6 +6019,76 @@ $BtnBrRemove.Add_Click({
 $BtnSfc.Add_Click({ if (Ask "Запустить восстановление системных файлов?`nОткроется отдельное окно, это займёт 15–40 минут.") { Start-SysRepair } })
 $BtnChk.Add_Click({ Start-DiskCheck })
 $BtnCheckResults.Add_Click({ Run-Task 'Читаю результаты проверок из журнала...' { Show-CheckResults } @{} $null })
+$BtnPUP.Add_Click({
+    # Консервативный список заведомого мусора: фейковые "ускорители"/"чистилки"/"обновлялки драйверов",
+    # тулбары, перехватчики поиска, навязанные браузеры-бандлы и известная реклама/PUP.
+    # Ничего не удаляется само — показываем список с причиной, решает пользователь.
+    $rules = @(
+        @{ P = '(?i)(driver\s*booster|driverpack|driver\s*updater|driver\s*toolkit|smart\s*driver|winzip\s*driver)'; R = 'фейковая "обновлялка драйверов"' },
+        @{ P = '(?i)(advanced\s*systemcare|iobit|reimage|restoro|outbyte|pc\s*repair|one\s*safe|onesafe|system\s*care|pc\s*accelerate|pc\s*speed|speedup\s*my|mycleanpc|advanced\s*pc\s*cleanup|pc\s*protect)'; R = 'фейковый "ускоритель/чистильщик ПК"' },
+        @{ P = '(?i)(toolbar|search\s*protect|searchprotect|conduit|babylon|ask\.com|mywebsearch|delta\s*search|sweet\s*page|webdiscover|mindspark|browser\s*guard)'; R = 'тулбар / перехватчик поиска' },
+        @{ P = '(?i)(amigo|mail\.?ru|guard\.?mail|@mail|спутник|sputnik|baidu|hao123|elements\s*browser|orbitum|download\s*master)'; R = 'навязанный браузер/бандл' },
+        @{ P = '(?i)(segurazo|santivirus|wajam|opencandy|installcore|dealply|yontoo|gosave|savesense|mediaget|pirrit|zaxar|vulkan\s*runtime\s*lib|coupon|dealply|pennybee)'; R = 'известная рекламная программа (adware/PUP)' },
+        @{ P = '(?i)(360\s*total\s*security|spyhunter|total\s*av|pc\s*cleaner|registry\s*cleaner|registry\s*reviver)'; R = 'часто ведёт себя как нежелательная программа' }
+    )
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $apps = @()
+    foreach ($k in $keys) {
+        try {
+            foreach ($i in @(Get-ItemProperty $k -ErrorAction SilentlyContinue)) {
+                if (-not $i.DisplayName -or $i.SystemComponent) { continue }
+                $nm = [string]$i.DisplayName
+                $reason = $null
+                foreach ($rule in $rules) { if ($nm -match $rule.P) { $reason = $rule.R; break } }
+                if (-not $reason) { continue }
+                $apps += [pscustomobject]@{ Name = $nm; Reason = $reason; Uninstall = [string]$i.UninstallString; Loc = [string]$i.InstallLocation; Key = [string]$i.PSPath }
+            }
+        } catch { }
+    }
+    $apps = @($apps | Sort-Object Name -Unique)
+    if (-not $apps.Count) { Info 'Нежелательных программ не найдено. Это хорошо.'; return }
+    Add-Type -AssemblyName System.Windows.Forms
+    $frm = New-Object System.Windows.Forms.Form
+    $frm.Text = 'Нежелательные программы'; $frm.Width = 600; $frm.Height = 540; $frm.StartPosition = 'CenterScreen'
+    $top = New-Object System.Windows.Forms.Label
+    $top.Dock = 'Top'; $top.Height = 44; $top.Padding = '8,8,8,0'
+    $top.Text = "Отметьте то, что хотите удалить. Это известный мусор, но на всякий случай посмотрите — вдруг чем-то пользуетесь."
+    $clb = New-Object System.Windows.Forms.CheckedListBox
+    $clb.Dock = 'Fill'; $clb.IntegralHeight = $false; $clb.CheckOnClick = $true
+    foreach ($a in $apps) { [void]$clb.Items.Add(("{0}  —  {1}" -f $a.Name, $a.Reason)) }
+    $pnl = New-Object System.Windows.Forms.Panel; $pnl.Dock = 'Bottom'; $pnl.Height = 48
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = 'Удалить отмеченные'; $ok.Width = 200; $ok.Height = 34; $ok.Left = 12; $ok.Top = 7
+    $ok.Add_Click({ $frm.DialogResult = 'OK'; $frm.Close() })
+    $pnl.Controls.Add($ok)
+    $frm.Controls.Add($clb); $frm.Controls.Add($pnl); $frm.Controls.Add($top)
+    if ($frm.ShowDialog() -ne 'OK') { return }
+    $sel = @(); foreach ($ix in $clb.CheckedIndices) { $sel += $apps[[int]$ix] }
+    if (-not $sel.Count) { return }
+    if (-not (Ask ("Удалить выбранные программы ({0} шт.)?" -f $sel.Count))) { return }
+    if (-not (Guard-RestorePoint 'перед удалением нежелательных программ')) { return }
+    Run-Task 'Удаляю нежелательные программы...' {
+        $list = $Sync.Args.A; $done = 0; $fail = 0
+        foreach ($a in $list) {
+            try {
+                if ($a.Uninstall -match '(?i)msiexec' -and $a.Uninstall -match '\{[0-9A-Fa-f\-]+\}') {
+                    Start-Process msiexec.exe -ArgumentList ('/x ' + $matches[0] + ' /quiet /norestart') -Wait -ErrorAction SilentlyContinue
+                } elseif ($a.Uninstall) {
+                    $exe = $a.Uninstall; $ar = ''
+                    if ($a.Uninstall -match '^"([^"]+)"\s*(.*)$') { $exe = $matches[1]; $ar = $matches[2] }
+                    if ($ar) { Start-Process -FilePath $exe -ArgumentList $ar -Wait -ErrorAction SilentlyContinue } else { Start-Process -FilePath $exe -Wait -ErrorAction SilentlyContinue }
+                }
+                try { if ($a.Loc -and (Test-Path -LiteralPath $a.Loc) -and $a.Loc -match '(?i)\\Program Files( \(x86\))?\\[^\\]+') { Remove-Item -LiteralPath $a.Loc -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+                $done++
+            } catch { $fail++ }
+        }
+        $Sync.Result = @{ Done = $done; Fail = $fail }
+    } @{ A = $sel } {
+        param($r)
+        if ($r.Fail) { Warn ("Удалено: {0}. Не удалось: {1}. Некоторые программы просят подтверждение вручную." -f $r.Done, $r.Fail) }
+        else { Info ("Удалено программ: {0}. Советую перезагрузить компьютер." -f $r.Done) }
+    }
+})
 
 $BtnUnblock.Add_Click({ Run-Task 'Разблокировка...' { Invoke-Unblock $Sync.Args.GP } @{ GP = [bool]$ChkGP.IsChecked } { Info 'Готово. Изменения применятся после перезахода в систему или перезагрузки.' } })
 

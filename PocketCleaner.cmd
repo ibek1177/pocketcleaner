@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.7.0'
+$AppVersion = '3.8.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -1368,13 +1368,42 @@ function New-RestorePointNow([string]$desc) {
     if ($null -eq $old) { Remove-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Force }
     else { Set-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Value $old }
 }
-function Ensure-RestorePoint([string]$label) {
-    # ПРАВИЛО ПРОЕКТА: вызывать перед любой операцией, которая может положить систему.
-    # Создаёт точку один раз за сессию (чтобы не ждать по 30 сек на каждом действии).
-    try { if ($Sync.RpDone) { return } } catch { }
+function Test-RecentRestorePoint {
+    # есть ли точка восстановления, созданная недавно (в т.ч. вручную пользователем)
+    try {
+        $rp = @(Get-ComputerRestorePoint -ErrorAction Stop)
+        if (-not $rp.Count) { return $false }
+        $last = $rp | ForEach-Object { try { [Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime) } catch { [datetime]'1990-01-01' } } | Sort-Object -Descending | Select-Object -First 1
+        return (((Get-Date) - $last).TotalMinutes -le 20)
+    } catch { return $false }
+}
+function Guard-RestorePoint([string]$label) {
+    # ПРАВИЛО ПРОЕКТА: вызывать в ОБРАБОТЧИКЕ (UI-поток) ПЕРЕД любой операцией, которая может
+    # положить систему. Возвращает $true только если точка есть/создана. Если нет — просит
+    # создать вручную и НЕ даёт продолжить (операция не начнётся). Один раз за сессию.
+    if ($Sync.RpDone) { return $true }
     if (-not $label) { $label = 'PocketCleaner — перед изменениями' }
-    New-RestorePointNow $label
-    try { $Sync.RpDone = $true } catch { }
+    $srk = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+    while ($true) {
+        $ok = $false
+        try {
+            Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+            $old = $null; try { $old = (Get-ItemProperty -LiteralPath $srk -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency } catch { }
+            New-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Value 0 -PropertyType DWord -Force -ErrorAction SilentlyContinue | Out-Null
+            Checkpoint-Computer -Description $label -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+            if ($null -eq $old) { Remove-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Force -ErrorAction SilentlyContinue } else { Set-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Value $old -ErrorAction SilentlyContinue }
+            $ok = $true
+        } catch { $ok = $false }
+        if (-not $ok -and (Test-RecentRestorePoint)) { $ok = $true }
+        if ($ok) { $Sync.RpDone = $true; Info ('Точка восстановления готова: ' + $label); return $true }
+        $r = [System.Windows.MessageBox]::Show($win, (T "Не удалось создать точку восстановления автоматически.`n`nДля безопасности операция НЕ начнётся без точки восстановления.`n`n«Да» — открыть «Защиту системы»: выберите системный диск → «Создать», создайте точку, затем нажмите ОК здесь.`n«Нет» — попробовать создать ещё раз.`n«Отмена» — прервать операцию."), 'PocketCleaner — нужна точка восстановления', 'YesNoCancel', 'Warning')
+        if ($r -eq 'Yes') {
+            try { Start-Process 'SystemPropertiesProtection.exe' } catch { }
+            [void][System.Windows.MessageBox]::Show($win, (T 'Создайте точку в открывшемся окне «Защита системы», затем нажмите ОК для проверки.'), 'PocketCleaner', 'OK', 'Information')
+            continue
+        } elseif ($r -eq 'No') { continue }
+        else { Warn 'Операция отменена: точка восстановления не создана.'; return $false }
+    }
 }
 
 # ---------------------------------------------------------------- флешки
@@ -1603,7 +1632,6 @@ function Set-StartupItem($it, [bool]$en) {
 # ---------------------------------------------------------------- ускорение
 function Invoke-Tweaks([string[]]$keys) {
     Head 'УСКОРЕНИЕ WINDOWS'
-    Ensure-RestorePoint 'PocketCleaner — перед ускорением/отключением лишнего'
     New-QSession 'Ускорение Windows' | Out-Null
     $HKLM = 'Registry::HKEY_LOCAL_MACHINE'; $HKCU = 'Registry::HKEY_CURRENT_USER'
     if ($keys -contains 'tele') {
@@ -6020,6 +6048,7 @@ $BtnTweak.Add_Click({
     if ($TwTele.IsChecked) { $k += 'tele' }; if ($TwAds.IsChecked) { $k += 'ads' }; if ($TwBg.IsChecked) { $k += 'bg' }
     if ($TwCortana.IsChecked) { $k += 'cortana' }; if ($TwGame.IsChecked) { $k += 'game' }; if ($TwVisual.IsChecked) { $k += 'visual' }; if ($TwPower.IsChecked) { $k += 'power' }
     if (-not $k.Count) { Warn 'Отметьте хотя бы один пункт.'; return }
+    if (-not (Guard-RestorePoint 'перед ускорением/отключением лишнего')) { return }
     Run-Task 'Применяю настройки...' { Invoke-Tweaks $Sync.Args.K } @{ K = $k } { Info 'Готово. Перезагрузите компьютер, чтобы всё применилось.' }
 })
 
@@ -6132,8 +6161,8 @@ $BtnBattery.Add_Click({
 $DebloatApps = @('Microsoft.XboxApp', 'Microsoft.XboxGameOverlay', 'Microsoft.XboxGamingOverlay', 'Microsoft.XboxSpeechToTextOverlay', 'Microsoft.Xbox.TCUI', 'Microsoft.ZuneMusic', 'Microsoft.ZuneVideo', 'Microsoft.BingWeather', 'Microsoft.BingNews', 'Microsoft.GetHelp', 'Microsoft.Getstarted', 'Microsoft.Microsoft3DViewer', 'Microsoft.MixedReality.Portal', 'Microsoft.People', 'Microsoft.SkypeApp', 'Microsoft.WindowsFeedbackHub', 'Clipchamp.Clipchamp', 'Microsoft.WindowsMaps', 'Microsoft.MicrosoftSolitaireCollection')
 $BtnDebloat.Add_Click({
     if (-not (Ask "Удалить лишние встроенные приложения?`nXbox, Skype, Карты, Погода, Новости, Clipchamp, Пасьянс и подобное.`nФото, Калькулятор, Камера, Магазин — НЕ трогаются. Вернуть можно из Microsoft Store.")) { return }
+    if (-not (Guard-RestorePoint 'перед удалением приложений (debloat)')) { return }
     Run-Task 'Удаляю лишние приложения...' {
-        Ensure-RestorePoint 'перед удалением приложений (debloat)'
         foreach ($n in $Sync.Args.L) {
             try { Get-AppxPackage -Name $n -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue } catch { }
         }
@@ -6141,7 +6170,7 @@ $BtnDebloat.Add_Click({
 })
 $BtnNoForceUpd.Add_Click({
     if (-not (Ask "Отключить принудительные обновления Windows?`nСистема перестанет сама скачивать, устанавливать обновления и перезагружаться. Проверять вручную останется можно. Вернуть — через «Карантин и откат».")) { return }
-    Ensure-RestorePoint 'перед отключением обновлений Windows'
+    if (-not (Guard-RestorePoint 'перед отключением обновлений Windows')) { return }
     $okAny = $false
     try { & sc.exe config wuauserv start= disabled 2>&1 | Out-Null; & net.exe stop wuauserv 2>&1 | Out-Null; $okAny = $true } catch { }
     try {
@@ -6183,8 +6212,8 @@ $BtnUninstall.Add_Click({
     if ($idx -lt 0 -or $idx -ge $apps.Count) { return }
     $app = $apps[$idx]
     if (-not (Ask ("Удалить «{0}» и вычистить остатки?" -f $app.Name))) { return }
+    if (-not (Guard-RestorePoint 'перед удалением программы')) { return }
     Run-Task ("Удаляю {0}..." -f $app.Name) {
-        Ensure-RestorePoint 'перед удалением программы'
         $a = $Sync.Args.A
         try {
             if ($a.Uninstall -match '(?i)msiexec' -and $a.Uninstall -match '\{[0-9A-Fa-f\-]+\}') {
@@ -6210,8 +6239,8 @@ $BtnDelLocked.Add_Click({
     }
     if (-not $path) { return }
     if (-not (Ask ("Удалить без возможности восстановления?`n{0}" -f $path))) { return }
+    if (-not (Guard-RestorePoint 'перед удалением заблокированного объекта')) { return }
     Run-Task 'Удаляю...' {
-        Ensure-RestorePoint 'перед удалением заблокированного объекта'
         $p = $Sync.Args.P
         & takeown.exe /f $p /r /d y 2>&1 | Out-Null
         & icacls.exe $p /grant '*S-1-1-0:(F)' /t /c 2>&1 | Out-Null
@@ -6241,8 +6270,8 @@ $BtnTakeOwn.Add_Click({
         $path = Pick-Folder 'Выберите папку' $env:SystemDrive
     }
     if (-not $path) { return }
+    if (-not (Guard-RestorePoint 'перед сменой владельца файла/папки')) { return }
     Run-Task 'Восстанавливаю доступ...' {
-        Ensure-RestorePoint 'перед сменой владельца файла/папки'
         $p = $Sync.Args.P
         & takeown.exe /f $p /r /d y 2>&1 | Out-Null
         & icacls.exe $p /grant ('{0}:(F)' -f $env:USERNAME) /t /c 2>&1 | Out-Null

@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.6.0'
+$AppVersion = '3.7.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -1368,6 +1368,14 @@ function New-RestorePointNow([string]$desc) {
     if ($null -eq $old) { Remove-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Force }
     else { Set-ItemProperty -LiteralPath $srk -Name SystemRestorePointCreationFrequency -Value $old }
 }
+function Ensure-RestorePoint([string]$label) {
+    # ПРАВИЛО ПРОЕКТА: вызывать перед любой операцией, которая может положить систему.
+    # Создаёт точку один раз за сессию (чтобы не ждать по 30 сек на каждом действии).
+    try { if ($Sync.RpDone) { return } } catch { }
+    if (-not $label) { $label = 'PocketCleaner — перед изменениями' }
+    New-RestorePointNow $label
+    try { $Sync.RpDone = $true } catch { }
+}
 
 # ---------------------------------------------------------------- флешки
 function Get-DrivesForUsb {
@@ -1595,6 +1603,7 @@ function Set-StartupItem($it, [bool]$en) {
 # ---------------------------------------------------------------- ускорение
 function Invoke-Tweaks([string[]]$keys) {
     Head 'УСКОРЕНИЕ WINDOWS'
+    Ensure-RestorePoint 'PocketCleaner — перед ускорением/отключением лишнего'
     New-QSession 'Ускорение Windows' | Out-Null
     $HKLM = 'Registry::HKEY_LOCAL_MACHINE'; $HKCU = 'Registry::HKEY_CURRENT_USER'
     if ($keys -contains 'tele') {
@@ -6124,6 +6133,7 @@ $DebloatApps = @('Microsoft.XboxApp', 'Microsoft.XboxGameOverlay', 'Microsoft.Xb
 $BtnDebloat.Add_Click({
     if (-not (Ask "Удалить лишние встроенные приложения?`nXbox, Skype, Карты, Погода, Новости, Clipchamp, Пасьянс и подобное.`nФото, Калькулятор, Камера, Магазин — НЕ трогаются. Вернуть можно из Microsoft Store.")) { return }
     Run-Task 'Удаляю лишние приложения...' {
+        Ensure-RestorePoint 'перед удалением приложений (debloat)'
         foreach ($n in $Sync.Args.L) {
             try { Get-AppxPackage -Name $n -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue } catch { }
         }
@@ -6131,6 +6141,7 @@ $BtnDebloat.Add_Click({
 })
 $BtnNoForceUpd.Add_Click({
     if (-not (Ask "Отключить принудительные обновления Windows?`nСистема перестанет сама скачивать, устанавливать обновления и перезагружаться. Проверять вручную останется можно. Вернуть — через «Карантин и откат».")) { return }
+    Ensure-RestorePoint 'перед отключением обновлений Windows'
     $okAny = $false
     try { & sc.exe config wuauserv start= disabled 2>&1 | Out-Null; & net.exe stop wuauserv 2>&1 | Out-Null; $okAny = $true } catch { }
     try {
@@ -6173,6 +6184,7 @@ $BtnUninstall.Add_Click({
     $app = $apps[$idx]
     if (-not (Ask ("Удалить «{0}» и вычистить остатки?" -f $app.Name))) { return }
     Run-Task ("Удаляю {0}..." -f $app.Name) {
+        Ensure-RestorePoint 'перед удалением программы'
         $a = $Sync.Args.A
         try {
             if ($a.Uninstall -match '(?i)msiexec' -and $a.Uninstall -match '\{[0-9A-Fa-f\-]+\}') {
@@ -6199,6 +6211,7 @@ $BtnDelLocked.Add_Click({
     if (-not $path) { return }
     if (-not (Ask ("Удалить без возможности восстановления?`n{0}" -f $path))) { return }
     Run-Task 'Удаляю...' {
+        Ensure-RestorePoint 'перед удалением заблокированного объекта'
         $p = $Sync.Args.P
         & takeown.exe /f $p /r /d y 2>&1 | Out-Null
         & icacls.exe $p /grant '*S-1-1-0:(F)' /t /c 2>&1 | Out-Null
@@ -6229,6 +6242,7 @@ $BtnTakeOwn.Add_Click({
     }
     if (-not $path) { return }
     Run-Task 'Восстанавливаю доступ...' {
+        Ensure-RestorePoint 'перед сменой владельца файла/папки'
         $p = $Sync.Args.P
         & takeown.exe /f $p /r /d y 2>&1 | Out-Null
         & icacls.exe $p /grant ('{0}:(F)' -f $env:USERNAME) /t /c 2>&1 | Out-Null

@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.5.0'
+$AppVersion = '3.6.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -3519,6 +3519,30 @@ function Get-LatestVersion {
     } catch { }
     return $null
 }
+function Show-CheckResults {
+    Head 'РЕЗУЛЬТАТЫ ПРОВЕРОК'
+    Say 'Проверка диска (chkdsk):' Cyan
+    $d = $null
+    foreach ($pv in 'Microsoft-Windows-Wininit', 'Chkdsk', 'Wininit') {
+        try { $d = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = $pv } -MaxEvents 3 -ErrorAction Stop | Sort-Object TimeCreated -Descending | Select-Object -First 1 } catch { }
+        if ($d) { break }
+    }
+    if ($d) {
+        $m = [string]$d.Message; $w = $d.TimeCreated.ToString('dd.MM.yyyy HH:mm')
+        if ($m -match '(?i)не обнаруж|no problems|found no problem') { Say ("  [$w] диск проверен — проблемы не обнаружены.") Green }
+        elseif ($m -match '(?i)обнаруж|исправ|repair|bad clusters|поврежд|fixing') { Say ("  [$w] найдены или исправлены ошибки файловой системы. Если повторяется — сделайте бэкап, диск может умирать.") Red }
+        else { Say ("  [$w] chkdsk отработал. " + ((($m -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 1))) Yellow }
+    } else { Say '  Отчётов chkdsk не найдено. Сначала запустите «Проверить диск».' DarkGray }
+    Say 'Проверка оперативной памяти:' Cyan
+    $r = $null
+    try { $r = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-MemoryDiagnostics-Results' } -MaxEvents 3 -ErrorAction Stop | Sort-Object TimeCreated -Descending | Select-Object -First 1 } catch { }
+    if ($r) {
+        $m = [string]$r.Message; $w = $r.TimeCreated.ToString('dd.MM.yyyy HH:mm')
+        if ($m -match '(?i)не обнаруж|no error') { Say ("  [$w] память проверена — ошибок нет.") Green }
+        elseif ($m -match '(?i)обнаруж|error|ошибк|неполад|problem') { Say ("  [$w] ОБНАРУЖЕНЫ ОШИБКИ ПАМЯТИ. Тестируйте планки по одной, неисправную — под замену.") Red }
+        else { Say ("  [$w] результат: " + ((($m -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 1))) Yellow }
+    } else { Say '  Отчётов проверки памяти не найдено. Запустите проверку ОЗУ (нужна перезагрузка).' DarkGray }
+}
 # ===BACKEND-END===
 
 # =====================================================================
@@ -4233,7 +4257,7 @@ $Xaml = @"
         <Border Style="{StaticResource Card}"><StackPanel>
           $(H2I 'disk' 'Проверить диск на ошибки' $cR)
           <TextBlock Style="{StaticResource Desc}" Text="Проверка файловой системы без перезагрузки (chkdsk /scan). Если найдутся ошибки — подскажет, как исправить."/>
-          <WrapPanel Margin="0,14,0,0"><Button x:Name="BtnChk" Style="{StaticResource Btn2}">$(BtnC 'search' 'Проверить диск')</Button></WrapPanel>
+          <WrapPanel Margin="0,14,0,0"><Button x:Name="BtnChk" Style="{StaticResource Btn2}">$(BtnC 'search' 'Проверить диск')</Button><Button x:Name="BtnCheckResults" Style="{StaticResource Btn2}" Margin="8,0,0,0">$(BtnC 'clip' 'Результаты проверок (диск и ОЗУ)')</Button></WrapPanel>
         </StackPanel></Border>
       </StackPanel></ScrollViewer>
 
@@ -5957,6 +5981,7 @@ $BtnBrRemove.Add_Click({
 
 $BtnSfc.Add_Click({ if (Ask "Запустить восстановление системных файлов?`nОткроется отдельное окно, это займёт 15–40 минут.") { Start-SysRepair } })
 $BtnChk.Add_Click({ Start-DiskCheck })
+$BtnCheckResults.Add_Click({ Run-Task 'Читаю результаты проверок из журнала...' { Show-CheckResults } @{} $null })
 
 $BtnUnblock.Add_Click({ Run-Task 'Разблокировка...' { Invoke-Unblock $Sync.Args.GP } @{ GP = [bool]$ChkGP.IsChecked } { Info 'Готово. Изменения применятся после перезахода в систему или перезагрузки.' } })
 

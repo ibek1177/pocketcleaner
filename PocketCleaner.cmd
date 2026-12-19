@@ -35,7 +35,7 @@ $LogFile = Join-Path $QRoot ('log_' + (Get-Date -Format 'yyyy-MM-dd') + '.txt')
 $script:QDir = $null
 $script:Manifest = $null
 $SigCache = @{}
-$AppVersion = '3.9.0'
+$AppVersion = '4.0.0'
 
 # ---------------------------------------------------------------- утилиты
 function Log([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m) -Encoding UTF8 } catch {} }
@@ -3919,6 +3919,26 @@ $Xaml = @"
         <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White" FontSize="13.5" Padding="30,0,8,0" Height="38"/>
       </Grid>
     </Border>
+    <Button x:Name="BtnHelpMaster" DockPanel.Dock="Bottom" Margin="16,4,16,16" Height="56" Cursor="Hand" BorderThickness="0" Background="Transparent">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="hb" CornerRadius="14" Padding="14,0">
+            <Border.Background>$(Grad '#22C55E' '#15803D')</Border.Background>
+            <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="0" Opacity="0.5" Color="#22C55E"/></Border.Effect>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              $(Ico 'help' 24 'White' 2.2)
+              <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="Нужна помощь?" Foreground="White" FontSize="15.5" FontWeight="Bold"/>
+                <TextBlock Text="Связаться с мастером" Foreground="#DCFCE7" FontSize="12"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hb" Property="Opacity" Value="0.9"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
     <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Margin="0,2,0,8">
       $(NavI 'home' 'home' 'Главная')
       <ListBoxItem Style="{StaticResource NavHead}" Content="РАЗДЕЛЫ"/>
@@ -4848,6 +4868,36 @@ $Nav.Add_PreviewMouseLeftButtonUp({
     if ($c -and $c.Tag -and $c -eq $Nav.SelectedItem -and $script:CurPage -ne [string]$c.Tag) { Show-Page ([string]$c.Tag) }
 })
 $BtnBack.Add_Click({ if ($script:CurGroup) { Show-Page ('g_' + $script:CurGroup) } })
+$BtnHelpMaster.Add_Click({
+    $tg = 'ibek_admin'; $phoneRaw = '+998333213212'; $phoneView = '+998 33 321 32 12'
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $frm = New-Object System.Windows.Forms.Form
+    $frm.Text = 'Связаться с мастером'; $frm.Width = 420; $frm.Height = 290
+    $frm.StartPosition = 'CenterScreen'; $frm.FormBorderStyle = 'FixedDialog'
+    $frm.MaximizeBox = $false; $frm.MinimizeBox = $false
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = "Если нужна помощь с компьютером — напишите или позвоните мастеру:"
+    $lbl.SetBounds(18, 16, 370, 46); $lbl.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $lblTg = New-Object System.Windows.Forms.Label
+    $lblTg.Text = "Telegram:  @$tg"; $lblTg.SetBounds(18, 70, 370, 24); $lblTg.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+    $lblPh = New-Object System.Windows.Forms.Label
+    $lblPh.Text = "Телефон:  $phoneView"; $lblPh.SetBounds(18, 98, 370, 24); $lblPh.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
+    $bTg = New-Object System.Windows.Forms.Button
+    $bTg.Text = 'Открыть Telegram'; $bTg.SetBounds(18, 140, 175, 40)
+    $bTg.Add_Click({ try { Start-Process ("https://t.me/{0}" -f $tg) } catch { }; $frm.Close() })
+    $bPh = New-Object System.Windows.Forms.Button
+    $bPh.Text = 'Позвонить'; $bPh.SetBounds(205, 140, 175, 40)
+    $bPh.Add_Click({ try { Start-Process ("tel:{0}" -f $phoneRaw) } catch { }; $frm.Close() })
+    $bCopy = New-Object System.Windows.Forms.Button
+    $bCopy.Text = 'Скопировать номер'; $bCopy.SetBounds(18, 188, 175, 36)
+    $bCopy.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($phoneRaw) } catch { } })
+    $bClose = New-Object System.Windows.Forms.Button
+    $bClose.Text = 'Закрыть'; $bClose.SetBounds(205, 188, 175, 36)
+    $bClose.Add_Click({ $frm.Close() })
+    $frm.Controls.AddRange(@($lbl, $lblTg, $lblPh, $bTg, $bPh, $bCopy, $bClose))
+    [void]$frm.ShowDialog()
+})
 foreach ($k in @($ToolGroup.Keys)) { $b = $win.FindName("HT_$k"); if ($b) { $b.Add_Click({ param($s, $e) Go ([string]$s.Tag) }) } }
 
 function Refresh-Home {
